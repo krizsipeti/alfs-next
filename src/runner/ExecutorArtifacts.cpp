@@ -1,6 +1,6 @@
-#include "alfs/core/ErrnoText.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/core/Paths.hpp"
+#include "alfs/core/SafeFile.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 #include "alfs/runner/BuildControl.hpp"
@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <cerrno>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -24,8 +23,6 @@
 #include <system_error>
 #include <thread>
 #include <vector>
-
-#include <sys/stat.h>
 
 #include "DownloadProgress.hpp"
 #include "ExecutorDetail.hpp"
@@ -467,29 +464,22 @@ std::string sources_directory_problem(const BuildOptions &options)
 {
     if (!core::is_same_or_below(options.sources_dir, options.rootfs_dir))
         return {};
-    std::filesystem::path current = core::normal_path(options.rootfs_dir);
-    for (const std::filesystem::path &part :
-         core::normal_path(options.sources_dir).lexically_relative(current))
+    const std::filesystem::path rootfs = core::normal_path(options.rootfs_dir);
+    try
     {
-        if (part == ".")
-            continue;
-        current /= part;
-        struct stat status{};
-        if (::lstat(current.c_str(), &status) != 0)
-        {
-            if (errno == ENOENT)
-                return {};
-            return "Unable to inspect " + current.string() + ": " + core::errno_text(errno);
-        }
-        if (S_ISLNK(status.st_mode))
-            return current.string() +
-                   " is a symbolic link, which a build step may have put in place of the "
-                   "directory; alfs-next does not follow it out of the root filesystem. Make it "
-                   "a directory again, or keep the sources outside the rootfs with --sources.";
-        if (!S_ISDIR(status.st_mode))
-            return current.string() + " is not a directory.";
+        // Only the types matter (O_PATH), and a missing directory is created later.
+        static_cast<void>(core::open_directory_no_follow(
+            rootfs, core::normal_path(options.sources_dir).lexically_relative(rootfs),
+            {.create = false, .path_only = true}));
+        return {};
     }
-    return {};
+    catch (const std::runtime_error &error)
+    {
+        std::string problem = error.what();
+        if (!problem.ends_with('.'))
+            problem += '.';
+        return problem + " The sources can also be kept outside the rootfs with --sources.";
+    }
 }
 } // namespace detail
 

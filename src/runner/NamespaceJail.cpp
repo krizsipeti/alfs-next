@@ -144,97 +144,26 @@ const std::optional<std::filesystem::path> &cached_machine_name_shim()
 ///        host has it).
 constexpr std::array<std::string_view, 4> kChrootMountPoints = {"proc", "dev/shm", "tmp", "run"};
 
-/// @brief Describes an entry that is not the directory a mount point needs.
-///
-/// @param parent Directory holding the entry.
-/// @param name Name of the entry in @p parent.
-/// @param path Host path of the entry, for the message.
-/// @return The message; a symbolic link is named as one, since a build step may have put it
-///     there to lead the mount out of the rootfs.
-/// @throws std::bad_alloc If the message cannot be built.
-std::string not_a_directory_message(int parent, const std::string &name,
-                                    const std::filesystem::path &path)
-{
-    struct stat status{};
-    if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
-        S_ISLNK(status.st_mode))
-    {
-        return path.string() +
-               " is a symbolic link, which a build step may have put in its place; alfs-next "
-               "does not follow it out of the root filesystem. Make it a directory again.";
-    }
-    return path.string() + " is not a directory.";
-}
-
-/// @brief Opens a directory in another one, creating it when missing, without following a link.
-///
-/// @param parent Open directory holding the entry.
-/// @param name One file name, without a separator.
-/// @param path Host path of the entry, for messages.
-/// @return An `O_PATH` descriptor of the directory: only its type matters, and a mount point
-///     need not be readable.
-/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
-///     be created or opened.
-core::FileDescriptor open_or_make_directory(int parent, const std::string &name,
-                                            const std::filesystem::path &path)
-{
-    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
-    if (::mkdirat(parent, name.c_str(), 0777) != 0)
-    {
-        if (const int error = errno; error != EEXIST)
-            throw std::runtime_error("Unable to create " + path.string() + ": " +
-                                     core::errno_text(error));
-    }
-    // With O_DIRECTORY, a symbolic link fails (ENOTDIR) instead of being opened itself.
-    const int descriptor =
-        ::openat(parent, name.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (descriptor >= 0)
-        return core::FileDescriptor(descriptor);
-    const int error = errno;
-    if (error == ELOOP || error == ENOTDIR)
-        throw std::runtime_error(not_a_directory_message(parent, name, path));
-    throw std::runtime_error("Unable to open " + path.string() + ": " + core::errno_text(error));
-}
-
 /// @brief Opens the directory a mount point of the sandbox is made in, creating what is missing.
 ///
 /// @details bwrap mounts over the destination path as it resolves, links included, so a link
 /// that a build step put in place of a directory of the rootfs would put the mount point, and
 /// the mount, in a host directory. So below @p base every name is made with mkdirat() and
-/// opened without following a link, one at a time. @p base itself is the caller's own path
-/// (the rootfs, or a sources directory outside it): it is created when missing, and links
-/// leading to it are followed.
+/// opened without following a link, one at a time (core::open_directory_no_follow()). @p base
+/// itself is the caller's own path (the rootfs, or a sources directory outside it): it is
+/// created when missing, and links leading to it are followed.
 ///
 /// @param base Host directory the walk starts at.
 /// @param relative Directories below @p base; empty or `.` for @p base itself.
-/// @return An `O_PATH` descriptor of the directory.
+/// @return An `O_PATH` descriptor of the directory: only its type matters, and a mount point
+///     need not be readable.
 /// @throws std::runtime_error If a name on the way is a symbolic link or not a directory, if
 ///     @p relative leaves @p base, or if a directory cannot be created or opened.
 /// @throws std::filesystem::filesystem_error If @p base cannot be created.
 core::FileDescriptor open_mount_point_directory(const std::filesystem::path &base,
                                                 const std::filesystem::path &relative)
 {
-    std::filesystem::create_directories(base);
-    core::FileDescriptor directory(::open(base.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
-    if (!directory)
-    {
-        const int error = errno;
-        throw std::runtime_error("Unable to open " + base.string() + ": " +
-                                 core::errno_text(error));
-    }
-    std::filesystem::path path = base;
-    for (const std::filesystem::path &part : relative.relative_path())
-    {
-        const std::string name = part.string();
-        if (name.empty() || name == ".")
-            continue;
-        if (name == "..")
-            throw std::runtime_error("The mount point " + (base / relative).string() + " leaves " +
-                                     base.string() + ".");
-        path /= name;
-        directory = open_or_make_directory(directory.get(), name, path);
-    }
-    return directory;
+    return core::open_directory_no_follow(base, relative, {.create = true, .path_only = true});
 }
 
 /// @brief Creates the directory a mount point of the sandbox needs (see
@@ -299,8 +228,9 @@ private:
 /// without `lib`) on an empty mount point created for the run and removed
 /// afterwards, as is an empty one a crashed run left behind. `/usr` and
 /// `/usr/lib` are opened without following a link, which would put the mount
-/// point in a host directory. Without a real `/usr/lib` directory, or when a
-/// non-empty file has that name, the library stays in the sandbox's `/tmp`.
+/// point in a host directory (core::open_directory_no_follow()). Without a
+/// real `/usr/lib` directory, or when a non-empty file has that name, the
+/// library stays in the sandbox's `/tmp`.
 ///
 /// @param rootfs Normalized rootfs path.
 /// @param file_name Hidden file name, such as `.alfs-chown-shim.so`.
@@ -312,13 +242,15 @@ std::string preload_destination(const std::filesystem::path &rootfs, std::string
                                 std::optional<ScopedMountPoint> &mount_point)
 {
     std::string fallback = "/tmp/" + std::string(file_name);
-    core::FileDescriptor directory(::open(rootfs.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
-    for (const char *name : {"usr", "lib"})
+    core::FileDescriptor directory;
+    try
     {
-        if (!directory)
-            return fallback;
-        directory = core::FileDescriptor(
-            ::openat(directory.get(), name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        directory =
+            core::open_directory_no_follow(rootfs, "usr/lib", {.create = false, .path_only = true});
+    }
+    catch (const std::exception &)
+    {
+        return fallback; // A link or another file on the way, or an unreadable rootfs.
     }
     if (!directory)
         return fallback;

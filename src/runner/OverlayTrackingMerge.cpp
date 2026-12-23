@@ -784,7 +784,8 @@ private:
 bool holds_captured_writes(int base, const std::filesystem::path &base_path, std::size_t index)
 {
     const std::string name = layer_directory_name(index);
-    const core::FileDescriptor layer = open_real_directory(base, name, base_path / name, false);
+    const core::FileDescriptor layer = core::open_directory_no_follow(
+        base, base_path, name, {.create = false, .path_only = false});
     if (!layer)
         return false;
     const std::filesystem::path upper = base_path / name / kUpperDirectory;
@@ -799,7 +800,7 @@ bool holds_captured_writes(int base, const std::filesystem::path &base_path, std
     }
     if (S_ISLNK(info.st_mode))
         throw std::runtime_error(
-            wrong_type_message(layer.get(), kUpperDirectory, upper, "a directory"));
+            core::wrong_type_message(layer.get(), kUpperDirectory, upper, "a directory"));
     return S_ISDIR(info.st_mode);
 }
 

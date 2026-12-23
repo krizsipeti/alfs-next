@@ -485,6 +485,83 @@ bool publish(const Location &location, const std::filesystem::path &path, std::s
     flush_directory(directory, path);
     return true;
 }
+
+/// @brief Returns the open() flags of a no-follow walk's directories.
+/// @param walk The walk.
+/// @return `O_PATH` or `O_RDONLY`, with `O_DIRECTORY | O_CLOEXEC`.
+/// @throws None.
+int walk_flags(NoFollowWalk walk) noexcept
+{
+    return (walk.path_only ? O_PATH : O_RDONLY) | O_DIRECTORY | O_CLOEXEC;
+}
+
+/// @brief Opens one directory of a no-follow walk, creating it first when the walk creates.
+/// @param parent Open directory holding the entry.
+/// @param name Entry name in @p parent.
+/// @param path Host path of the entry, for messages.
+/// @param walk Whether a missing directory is created, and the descriptor kind.
+/// @return The open directory, or an empty object when it is missing and @p walk does not
+///     create.
+/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
+///     be created or opened.
+FileDescriptor open_entry_no_follow(int parent, const std::string &name,
+                                    const std::filesystem::path &path, NoFollowWalk walk)
+{
+    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
+    if (walk.create && ::mkdirat(parent, name.c_str(), 0777) != 0)
+    {
+        if (const int error = errno; error != EEXIST)
+            throw std::runtime_error("Unable to create " + path.string() + ": " +
+                                     errno_text(error));
+    }
+    // With O_DIRECTORY, a symbolic link fails (ELOOP, or ENOTDIR with O_PATH) instead of being
+    // opened itself.
+    const int descriptor = ::openat(parent, name.c_str(), walk_flags(walk) | O_NOFOLLOW);
+    if (descriptor >= 0)
+        return FileDescriptor(descriptor);
+    const int error = errno;
+    if (error == ENOENT && !walk.create)
+        return {};
+    if (error == ELOOP || error == ENOTDIR)
+        throw std::runtime_error(wrong_type_message(parent, name, path, "a directory"));
+    throw std::runtime_error("Unable to open " + path.string() + ": " + errno_text(error));
+}
+
+/// @brief Opens the directories of a path below an open directory one at a time (see
+///        open_directory_no_follow()).
+/// @param directory Open directory the walk starts at.
+/// @param directory_path Its host path, for messages.
+/// @param names Directory names below it, outermost first.
+/// @param walk Whether missing directories are created, and the descriptor kind.
+/// @return The last directory (@p directory opened again for no names), or an empty object when
+///     one is missing and @p walk does not create.
+/// @throws std::runtime_error If a name is a symbolic link or not a directory, or a directory
+///     cannot be created or opened.
+FileDescriptor walk_no_follow(int directory, const std::filesystem::path &directory_path,
+                              const std::vector<std::string> &names, NoFollowWalk walk)
+{
+    if (names.empty())
+    {
+        const int descriptor = ::openat(directory, ".", walk_flags(walk));
+        if (descriptor < 0)
+        {
+            const int error = errno;
+            throw std::runtime_error("Unable to open " + directory_path.string() + ": " +
+                                     errno_text(error));
+        }
+        return FileDescriptor(descriptor);
+    }
+    FileDescriptor current;
+    std::filesystem::path path = directory_path;
+    for (const std::string &name : names)
+    {
+        path /= name;
+        current = open_entry_no_follow(current ? current.get() : directory, name, path, walk);
+        if (!current)
+            return {};
+    }
+    return current;
+}
 } // namespace
 
 FileDescriptor open_directory_in_root(const std::filesystem::path &root,
@@ -530,6 +607,52 @@ FileDescriptor open_directory_in_root(const std::filesystem::path &root,
         current = FileDescriptor(next);
     }
     return current;
+}
+
+std::string wrong_type_message(int directory, const std::string &name,
+                               const std::filesystem::path &path, std::string_view expected)
+{
+    struct stat status{};
+    if (::fstatat(directory, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISLNK(status.st_mode))
+    {
+        return path.string() +
+               " is a symbolic link, which a build step may have put in its place; alfs-next "
+               "does not follow it out of the root filesystem. Make it " +
+               std::string(expected) + " again.";
+    }
+    return path.string() + " is not " + std::string(expected) + ".";
+}
+
+FileDescriptor open_directory_no_follow(const std::filesystem::path &root,
+                                        const std::filesystem::path &relative, NoFollowWalk walk)
+{
+    const std::vector<std::string> names = names_of(relative);
+    // The root is the caller's own path, not something inside a target: a link leading to it is
+    // followed.
+    int root_fd = ::open(root.c_str(), walk_flags(walk));
+    if (root_fd < 0 && errno == ENOENT)
+    {
+        if (!walk.create)
+            return {};
+        std::filesystem::create_directories(root);
+        root_fd = ::open(root.c_str(), walk_flags(walk));
+    }
+    if (root_fd < 0)
+    {
+        const int error = errno;
+        throw std::runtime_error("Unable to open " + root.string() + ": " + errno_text(error));
+    }
+    FileDescriptor root_directory(root_fd);
+    if (names.empty())
+        return root_directory;
+    return walk_no_follow(root_directory.get(), root, names, walk);
+}
+
+FileDescriptor open_directory_no_follow(int directory, const std::filesystem::path &directory_path,
+                                        const std::filesystem::path &relative, NoFollowWalk walk)
+{
+    return walk_no_follow(directory, directory_path, names_of(relative), walk);
 }
 
 void write_file_atomically(const std::filesystem::path &path, std::string_view contents,

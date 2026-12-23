@@ -43,56 +43,11 @@ std::string map_file_name()
     return std::filesystem::path(kOwnershipMapPath).filename().string();
 }
 
-/// @brief Describes an entry on the way to the map that has the wrong type.
-///
-/// @param parent Open directory holding the entry.
-/// @param name Entry name in @p parent.
-/// @param path Host path of the entry, for the message.
-/// @param expected What the entry must be, with its article ("a directory").
-/// @return The message; a symbolic link is named as such.
-/// @throws std::bad_alloc If memory runs out.
-std::string wrong_type_message(int parent, const std::string &name,
-                               const std::filesystem::path &path, std::string_view expected)
-{
-    struct stat status{};
-    if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
-        S_ISLNK(status.st_mode))
-    {
-        return path.string() +
-               " is a symbolic link, which a build step may have put in its place; alfs-next "
-               "does not follow it out of the root filesystem. Make it " +
-               std::string(expected) + " again.";
-    }
-    return path.string() + " is not " + std::string(expected) + ".";
-}
-
-/// @brief Opens a directory, creating it when missing, without following a link at its name.
-///
-/// @param parent Open directory holding the entry.
-/// @param name Entry name in @p parent.
-/// @param path Host path of the entry, for messages.
-/// @return The open directory.
-/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
-///     be created or opened.
-core::FileDescriptor open_real_directory(int parent, const std::string &name,
-                                         const std::filesystem::path &path)
-{
-    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
-    if (::mkdirat(parent, name.c_str(), 0777) != 0 && errno != EEXIST)
-        throw std::runtime_error("Unable to create " + path.string() + ": " +
-                                 core::errno_text(errno));
-    const int descriptor =
-        ::openat(parent, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (descriptor >= 0)
-        return core::FileDescriptor(descriptor);
-    const int error = errno;
-    if (error == ELOOP || error == ENOTDIR)
-        throw std::runtime_error(wrong_type_message(parent, name, path, "a directory"));
-    throw std::runtime_error("Unable to open " + path.string() + ": " + core::errno_text(error));
-}
-
 /// @brief Opens the map's directory below a rootfs without following any link, creating the
 /// missing directories.
+///
+/// @details The rootfs itself must exist (a link leading to it is followed, as it is the
+/// caller's own path); below it, core::open_directory_no_follow() refuses a link.
 ///
 /// @param rootfs Target rootfs.
 /// @return The open directory (`<rootfs>/var/lib/alfs`).
@@ -100,17 +55,15 @@ core::FileDescriptor open_real_directory(int parent, const std::string &name,
 ///     link, not a directory, or cannot be created.
 core::FileDescriptor open_map_directory(const std::filesystem::path &rootfs)
 {
-    core::FileDescriptor directory(::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    if (!directory)
-        throw std::runtime_error("Unable to open the root filesystem " + rootfs.string() + ": " +
-                                 core::errno_text(errno));
-    std::filesystem::path path = rootfs;
-    for (const std::filesystem::path &component : map_directory())
+    const core::FileDescriptor root(::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!root)
     {
-        path /= component;
-        directory = open_real_directory(directory.get(), component.string(), path);
+        const int error = errno;
+        throw std::runtime_error("Unable to open the root filesystem " + rootfs.string() + ": " +
+                                 core::errno_text(error));
     }
-    return directory;
+    return core::open_directory_no_follow(root.get(), rootfs, map_directory(),
+                                          {.create = true, .path_only = false});
 }
 
 /// @brief Reads a whole open file.
@@ -203,7 +156,7 @@ std::filesystem::path prepare_ownership_map(const std::filesystem::path &rootfs)
         const int error = errno;
         if (error == ELOOP || error == EISDIR || error == ENXIO)
             throw std::runtime_error(
-                wrong_type_message(directory.get(), name, path, "a regular file"));
+                core::wrong_type_message(directory.get(), name, path, "a regular file"));
         throw std::runtime_error("Unable to open the ownership map " + path.string() + ": " +
                                  core::errno_text(error));
     }
@@ -253,7 +206,7 @@ std::optional<std::string> read_ownership_map(const std::filesystem::path &rootf
             return std::nullopt;
         if (error == ELOOP)
             throw std::runtime_error(
-                wrong_type_message(directory.get(), name, path, "a regular file"));
+                core::wrong_type_message(directory.get(), name, path, "a regular file"));
         throw std::runtime_error("Unable to read the ownership map " + path.string() + ": " +
                                  core::errno_text(error));
     }

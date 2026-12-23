@@ -47,40 +47,15 @@ void make_directory_accessible(const std::filesystem::path &path);
 /// @throws std::bad_alloc If memory runs out.
 [[nodiscard]] std::string layer_directory_name(std::size_t index);
 
-/// @brief Describes an entry that has the wrong type, naming a symbolic link as such.
-///
-/// @param parent Open directory holding the entry.
-/// @param name Entry name in @p parent.
-/// @param path Host path of the entry, for the message.
-/// @param expected What the entry must be, with its article ("a directory").
-/// @return The message.
-/// @throws std::bad_alloc If memory runs out.
-[[nodiscard]] std::string wrong_type_message(int parent, const std::string &name,
-                                             const std::filesystem::path &path,
-                                             std::string_view expected);
-
-/// @brief Opens a directory in an open parent without following a link at its name.
-///
-/// @param parent Open directory.
-/// @param name Entry name in @p parent.
-/// @param path Host path of the entry, for messages.
-/// @param create Whether a missing directory is created (mode 0777 less the umask).
-/// @return The open directory, or an empty object when it is missing and @p create is false.
-/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
-///     be created or opened.
-[[nodiscard]] core::FileDescriptor open_real_directory(int parent, const std::string &name,
-                                                       const std::filesystem::path &path,
-                                                       bool create);
-
 /// @brief Opens a package's staging directory without following a symbolic link on the way.
 ///
-/// @details The walk starts at the rootfs (a link leading to it is followed: it is the
-/// caller's own path) and opens every name below it, the staging directory's own included,
-/// with `O_NOFOLLOW | O_DIRECTORY`. Build steps run as root in the rootfs and can put a link
-/// in place of `var`, `var/lib`, `var/lib/alfs`, `overlay`, or the package's directory; it is
-/// refused, so nothing is created, read, or removed through it on the host. The path names
-/// exactly the returned directory afterwards, as long as no build step runs: bwrap mounts the
-/// layers below it by that path.
+/// @details The walk (core::open_directory_no_follow()) starts at the rootfs (a link leading
+/// to it is followed: it is the caller's own path) and opens every name below it, the staging
+/// directory's own included, with `O_NOFOLLOW | O_DIRECTORY`. Build steps run as root in the
+/// rootfs and can put a link in place of `var`, `var/lib`, `var/lib/alfs`, `overlay`, or the
+/// package's directory; it is refused, so nothing is created, read, or removed through it on
+/// the host. The path names exactly the returned directory afterwards, as long as no build
+/// step runs: bwrap mounts the layers below it by that path.
 ///
 /// @param rootfs Target rootfs.
 /// @param base Staging directory below @p rootfs (overlay_staging_directory()).
@@ -112,6 +87,8 @@ void make_directory_accessible(const std::filesystem::path &path);
 /// @details bwrap mounts the layer over this path, and the merge writes below it, both by its
 /// host path. The mount points come from the mount table, so a link there was put in place
 /// of a directory afterwards. A missing directory is fine: nothing there can lead elsewhere.
+/// The walk is core::open_directory_no_follow() with `O_PATH` descriptors, which creates
+/// nothing.
 ///
 /// @param rootfs Target rootfs.
 /// @param destination In-root mount point of the layer: `/` or a submount such as `/boot`.

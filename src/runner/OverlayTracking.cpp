@@ -60,99 +60,21 @@ std::string_view tracking_method_name(TrackingMethod method)
 
 namespace
 {
-/// @brief Splits a staging directory into its names below the rootfs.
+/// @brief Returns a staging directory's path below the rootfs.
 ///
 /// @param rootfs Target rootfs.
 /// @param base Staging directory.
-/// @return The names, outermost first (`var`, `lib`, `alfs`, `overlay`, `<id>`).
+/// @return The relative path (`var/lib/alfs/overlay/<id>`).
 /// @throws std::runtime_error If @p base is not below @p rootfs.
-std::vector<std::string> staging_names(const std::filesystem::path &rootfs,
-                                       const std::filesystem::path &base)
+std::filesystem::path staging_path(const std::filesystem::path &rootfs,
+                                   const std::filesystem::path &base)
 {
     const std::filesystem::path relative =
         core::normal_path(base).lexically_relative(core::normal_path(rootfs));
-    std::vector<std::string> names;
-    for (const std::filesystem::path &part : relative)
-    {
-        const std::string text = part.string();
-        if (text == "..")
-        {
-            names.clear();
-            break;
-        }
-        if (!text.empty() && text != ".")
-            names.push_back(text);
-    }
-    if (names.empty())
+    if (relative.empty() || relative == "." || *relative.begin() == "..")
         throw std::runtime_error("The overlay staging directory " + base.string() +
                                  " is not inside the root filesystem " + rootfs.string() + ".");
-    return names;
-}
-
-/// @brief Opens the first names of a path below the rootfs, one at a time, never following a
-///        link at any of them.
-///
-/// @param rootfs Target rootfs; a link leading to it is followed (it is the caller's own path).
-/// @param names Names below @p rootfs, outermost first.
-/// @param count How many leading names to open; 0 opens @p rootfs itself.
-/// @param create Whether missing directories are created, @p rootfs included.
-/// @return The open directory, or an empty object when one on the way is missing and
-///     @p create is false.
-/// @throws std::runtime_error If a name is a symbolic link or not a directory, or a directory
-///     cannot be created or opened.
-core::FileDescriptor open_names(const std::filesystem::path &rootfs,
-                                const std::vector<std::string> &names, std::size_t count,
-                                bool create)
-{
-    int root = ::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (root < 0 && errno == ENOENT)
-    {
-        if (!create)
-            return {};
-        std::filesystem::create_directories(rootfs);
-        root = ::open(rootfs.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    }
-    if (root < 0)
-    {
-        const int error = errno;
-        throw std::runtime_error("Unable to open the root filesystem " + rootfs.string() + ": " +
-                                 core::errno_text(error));
-    }
-    core::FileDescriptor directory(root);
-    std::filesystem::path path = rootfs;
-    for (std::size_t index = 0; index < count && directory; ++index)
-    {
-        path /= names[index];
-        directory = open_real_directory(directory.get(), names[index], path, create);
-    }
-    return directory;
-}
-
-/// @brief Creates a directory in an open parent unless it exists, refusing anything else in
-///        its place.
-///
-/// @param parent Open directory.
-/// @param name Entry name in @p parent.
-/// @param path Host path of the entry, for messages.
-/// @throws std::runtime_error If the entry is a symbolic link or not a directory, or it cannot
-///     be created or inspected.
-void make_real_directory(int parent, const std::string &name, const std::filesystem::path &path)
-{
-    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
-    if (::mkdirat(parent, name.c_str(), 0777) == 0)
-        return;
-    if (const int error = errno; error != EEXIST)
-        throw std::runtime_error("Unable to create " + path.string() + ": " +
-                                 core::errno_text(error));
-    struct stat info{};
-    if (::fstatat(parent, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
-    {
-        const int error = errno;
-        throw std::runtime_error("Unable to inspect " + path.string() + ": " +
-                                 core::errno_text(error));
-    }
-    if (!S_ISDIR(info.st_mode))
-        throw std::runtime_error(wrong_type_message(parent, name, path, "a directory"));
+    return relative;
 }
 
 /// @brief Lists the entries of an open directory.
@@ -290,9 +212,12 @@ void create_layers(int base, const std::filesystem::path &base_path,
     for (std::size_t index = 0; index < layers.size(); ++index)
     {
         const std::string name = layer_directory_name(index);
-        const core::FileDescriptor layer = open_real_directory(base, name, base_path / name, true);
-        make_real_directory(layer.get(), kUpperDirectory, layers[index].upper);
-        make_real_directory(layer.get(), kWorkDirectory, layers[index].work);
+        const core::FileDescriptor layer = core::open_directory_no_follow(
+            base, base_path, name, {.create = true, .path_only = false});
+        // O_PATH: only the type matters, and the kernel may have left a work directory unreadable.
+        for (const char *directory : {kUpperDirectory, kWorkDirectory})
+            static_cast<void>(core::open_directory_no_follow(
+                layer.get(), base_path / name, directory, {.create = true, .path_only = true}));
         check_layer_destination(rootfs, layers[index].destination);
     }
 }
@@ -313,48 +238,11 @@ std::string layer_directory_name(std::size_t index)
     return kLayerPrefix + std::to_string(index);
 }
 
-std::string wrong_type_message(int parent, const std::string &name,
-                               const std::filesystem::path &path, std::string_view expected)
-{
-    struct stat status{};
-    if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
-        S_ISLNK(status.st_mode))
-    {
-        return path.string() +
-               " is a symbolic link, which a build step may have put in its place; alfs-next "
-               "does not follow it out of the root filesystem. Make it " +
-               std::string(expected) + " again.";
-    }
-    return path.string() + " is not " + std::string(expected) + ".";
-}
-
-core::FileDescriptor open_real_directory(int parent, const std::string &name,
-                                         const std::filesystem::path &path, bool create)
-{
-    // mkdirat() never follows a link at the name: an existing entry of any type gives EEXIST.
-    if (create && ::mkdirat(parent, name.c_str(), 0777) != 0)
-    {
-        if (const int error = errno; error != EEXIST)
-            throw std::runtime_error("Unable to create " + path.string() + ": " +
-                                     core::errno_text(error));
-    }
-    const int descriptor =
-        ::openat(parent, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (descriptor >= 0)
-        return core::FileDescriptor(descriptor);
-    const int error = errno;
-    if (error == ENOENT && !create)
-        return {};
-    if (error == ELOOP || error == ENOTDIR)
-        throw std::runtime_error(wrong_type_message(parent, name, path, "a directory"));
-    throw std::runtime_error("Unable to open " + path.string() + ": " + core::errno_text(error));
-}
-
 core::FileDescriptor open_staging_directory(const std::filesystem::path &rootfs,
                                             const std::filesystem::path &base, bool create)
 {
-    const std::vector<std::string> names = staging_names(rootfs, base);
-    return open_names(rootfs, names, names.size(), create);
+    return core::open_directory_no_follow(rootfs, staging_path(rootfs, base),
+                                          {.create = create, .path_only = false});
 }
 
 core::FileDescriptor open_staging_file(int directory, const std::string &name, int flags,
@@ -370,7 +258,8 @@ core::FileDescriptor open_staging_file(int directory, const std::string &name, i
         if (error == ENOENT && (flags & O_CREAT) == 0)
             return {};
         if (error == ELOOP || error == EISDIR || error == ENXIO)
-            throw std::runtime_error(wrong_type_message(directory, name, path, "a regular file"));
+            throw std::runtime_error(
+                core::wrong_type_message(directory, name, path, "a regular file"));
         throw std::runtime_error("Unable to open " + path.string() + ": " +
                                  core::errno_text(error));
     }
@@ -389,39 +278,10 @@ core::FileDescriptor open_staging_file(int directory, const std::string &name, i
 
 void check_layer_destination(const std::filesystem::path &rootfs, std::string_view destination)
 {
-    core::FileDescriptor directory(::open(rootfs.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
-    if (!directory)
-    {
-        const int error = errno;
-        throw std::runtime_error("Unable to open the root filesystem " + rootfs.string() + ": " +
-                                 core::errno_text(error));
-    }
-    std::filesystem::path path = rootfs;
-    for (const std::filesystem::path &part : std::filesystem::path(destination).relative_path())
-    {
-        const std::string name = part.string();
-        if (name.empty() || name == ".")
-            continue;
-        if (name == "..")
-            throw std::runtime_error("The overlay mount point " + std::string(destination) +
-                                     " leaves the root filesystem.");
-        path /= name;
-        // O_PATH: only the type matters, and a mount point may be unreadable (an ESP).
-        const int next =
-            ::openat(directory.get(), name.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (next < 0)
-        {
-            const int error = errno;
-            if (error == ENOENT)
-                return;
-            if (error == ELOOP || error == ENOTDIR)
-                throw std::runtime_error(
-                    wrong_type_message(directory.get(), name, path, "a directory"));
-            throw std::runtime_error("Unable to open " + path.string() + ": " +
-                                     core::errno_text(error));
-        }
-        directory = core::FileDescriptor(next);
-    }
+    // O_PATH: only the type matters, and a mount point may be unreadable (an ESP). Without
+    // creating, a missing directory ends the walk.
+    static_cast<void>(
+        core::open_directory_no_follow(rootfs, destination, {.create = false, .path_only = true}));
 }
 
 MergeJournal::MergeJournal(int base, const std::filesystem::path &base_path)
@@ -648,9 +508,9 @@ bool OverlayStaging::has_layers() const
             return false;
         for (std::size_t index = 0; index <= submounts_.size(); ++index)
         {
-            const std::string name = layer_directory_name(index);
             const core::FileDescriptor layer =
-                open_real_directory(base.get(), name, base_ / name, false);
+                core::open_directory_no_follow(base.get(), base_, layer_directory_name(index),
+                                               {.create = false, .path_only = false});
             struct stat info{};
             if (!layer ||
                 ::fstatat(layer.get(), kUpperDirectory, &info, AT_SYMLINK_NOFOLLOW) != 0 ||
@@ -701,12 +561,13 @@ void OverlayStaging::ensure_layers() const
 
 void OverlayStaging::discard()
 {
-    const std::vector<std::string> names = staging_names(rootfs_, base_);
-    const core::FileDescriptor parent = open_names(rootfs_, names, names.size() - 1, false);
+    const std::filesystem::path relative = staging_path(rootfs_, base_);
+    const core::FileDescriptor parent = core::open_directory_no_follow(
+        rootfs_, relative.parent_path(), {.create = false, .path_only = false});
     if (!parent)
         return; // A directory on the way is missing, so nothing is staged.
     // A link in the staging directory's own place is removed itself, never followed.
-    remove_entry_at(parent.get(), names.back(), base_);
+    remove_entry_at(parent.get(), relative.filename().string(), base_);
 }
 
 } // namespace alfs::runner

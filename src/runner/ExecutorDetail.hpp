@@ -220,12 +220,13 @@ void prepare_node_artifacts(const core::PackageNode &node, const BuildOptions &o
 /// chroot steps run as root with the rootfs as `/`. A symbolic link put there would lead
 /// alfs-next's own work in it (downloads, the cleanup of stale trees, removing a finished
 /// tree) onto the host, so every component from the rootfs down to the sources directory
-/// must be a directory. A sources directory outside the rootfs is bound into the sandbox as a
-/// mount point, which build steps cannot replace, and is not checked; a missing one is
-/// created later.
+/// must be a directory (core::open_directory_no_follow(), which creates nothing here). A
+/// sources directory outside the rootfs is bound into the sandbox as a mount point, which
+/// build steps cannot replace, and is not checked; a missing one is created later.
 ///
 /// @param options Normalized build options.
-/// @return Empty when the directory may be used, else the reason.
+/// @return Empty when the directory may be used, else the reason, followed by the advice to
+///     keep the sources outside the rootfs with `--sources`.
 /// @throws std::bad_alloc If memory runs out.
 [[nodiscard]] std::string sources_directory_problem(const BuildOptions &options);
 

@@ -10,7 +10,9 @@
 /// predictable temporary name, and flush data and directory to disk before
 /// they return. Given a root, every path component is resolved as if that root
 /// were `/` (`openat2` with `RESOLVE_IN_ROOT`), so a symbolic link planted in
-/// the target can never lead a write outside it.
+/// the target can never lead a write outside it. Where a host path must name
+/// exactly the directory alfs-next checked, because Bubblewrap mounts by it,
+/// open_directory_no_follow() refuses such a link instead.
 
 #include <cstddef>
 #include <filesystem>
@@ -91,6 +93,81 @@ private:
 [[nodiscard]] FileDescriptor open_directory_in_root(const std::filesystem::path &root,
                                                     const std::filesystem::path &relative,
                                                     bool create);
+
+/// @brief Describes an entry that is not of the type alfs-next needs, naming a symbolic link
+///        as one.
+///
+/// @details Build steps run as root in a target rootfs and can put a symbolic link in place of
+/// any directory or file there to lead alfs-next's host-side work out of it; the message says
+/// so, and how to repair it.
+///
+/// @param directory Open directory holding the entry.
+/// @param name Entry name in @p directory.
+/// @param path Host path of the entry, for the message.
+/// @param expected What the entry must be, with its article ("a directory", "a regular file").
+/// @return `<path> is a symbolic link, which a build step may have put in its place; alfs-next
+///     does not follow it out of the root filesystem. Make it <expected> again.` for a link,
+///     else `<path> is not <expected>.`
+/// @throws std::bad_alloc If memory runs out.
+[[nodiscard]] std::string wrong_type_message(int directory, const std::string &name,
+                                             const std::filesystem::path &path,
+                                             std::string_view expected);
+
+/// @brief How open_directory_no_follow() treats the directories on its way.
+struct NoFollowWalk
+{
+    /// @brief Whether missing directories are created (mode 0777 less the umask); without it, a
+    ///     missing one ends the walk with an empty result.
+    bool create = false;
+    /// @brief Whether the descriptors are `O_PATH` ones: they need no read permission, and they
+    ///     serve to check a directory and to look up, create, or remove entries in it (a mount
+    ///     point may be unreadable), but not to list it.
+    bool path_only = false;
+};
+
+/// @brief Opens a directory below a root one name at a time, refusing any symbolic link on the
+///        way.
+///
+/// @details Build steps run as root in a target rootfs and can put a symbolic link in place of
+/// any directory there. Bubblewrap mounts over a destination by its host path and follows the
+/// links on the way, so a directory that alfs-next checks, creates, or hands to Bubblewrap must
+/// be the one its host path names: here a link is refused, where open_directory_in_root()
+/// resolves it inside the root. Each name below @p root is made with `mkdirat()` when
+/// @p walk creates (an entry of any type that is already there is left as it is), then opened
+/// with `openat(O_DIRECTORY | O_NOFOLLOW)`: a symbolic link or another file in place of a
+/// directory is refused with wrong_type_message(). @p root itself is the caller's own path,
+/// not something inside the target, so a link leading to it is followed.
+///
+/// @param root Directory the walk starts at, such as a target rootfs.
+/// @param relative Directories below @p root; `/` and `.` parts are skipped, `..` is refused.
+/// @param walk Whether missing directories, @p root included, are created, and whether the
+///     descriptors are `O_PATH` ones (else `O_RDONLY`, @p root's too).
+/// @return The open directory (@p root itself for an empty @p relative), or an empty object
+///     when @p walk does not create and @p root or a directory below it is missing.
+/// @throws std::runtime_error If @p relative holds `..`, a name on the way is a symbolic link
+///     or not a directory, or a directory cannot be created or opened.
+/// @throws std::filesystem::filesystem_error If @p root is missing and cannot be created.
+[[nodiscard]] FileDescriptor open_directory_no_follow(const std::filesystem::path &root,
+                                                      const std::filesystem::path &relative,
+                                                      NoFollowWalk walk);
+
+/// @brief Opens a directory below an open directory one name at a time, refusing any symbolic
+///        link on the way (see the overload that starts at a path).
+///
+/// @param directory Open directory the walk starts at, of either descriptor kind.
+/// @param directory_path Its host path, for messages.
+/// @param relative Directories below @p directory; `/` and `.` parts are skipped, `..` is
+///     refused.
+/// @param walk Whether missing directories are created, and whether the descriptors are
+///     `O_PATH` ones (else `O_RDONLY`).
+/// @return The open directory (@p directory opened again for an empty @p relative), or an empty
+///     object when @p walk does not create and a directory below @p directory is missing.
+/// @throws std::runtime_error If @p relative holds `..`, a name on the way is a symbolic link
+///     or not a directory, or a directory cannot be created or opened.
+[[nodiscard]] FileDescriptor open_directory_no_follow(int directory,
+                                                      const std::filesystem::path &directory_path,
+                                                      const std::filesystem::path &relative,
+                                                      NoFollowWalk walk);
 
 /// @brief Removes regular files with an extension from a directory tree, inside a root.
 ///

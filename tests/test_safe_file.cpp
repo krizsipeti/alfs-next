@@ -390,6 +390,209 @@ void test_copy_stays_inside_the_root()
             "a refused copy must leave the file unchanged");
 }
 
+/// @brief Runs a call and returns the message of the std::runtime_error it throws.
+/// @param call Call to run.
+/// @return The message, or an empty string when the call returns.
+/// @throws None beyond what @p call throws other than std::runtime_error.
+template <typename Call>
+std::string error_of(const Call &call)
+{
+    try
+    {
+        call();
+    }
+    catch (const std::runtime_error &error)
+    {
+        return error.what();
+    }
+    return {};
+}
+
+/// @brief Tells whether a descriptor names a directory.
+/// @param descriptor Open descriptor, or -1.
+/// @param path Directory it should name.
+/// @return True when both are the same directory (device and inode).
+/// @throws None.
+bool same_directory(int descriptor, const fs::path &path)
+{
+    struct stat opened{};
+    struct stat expected{};
+    return descriptor >= 0 && ::fstat(descriptor, &opened) == 0 &&
+           ::stat(path.c_str(), &expected) == 0 && S_ISDIR(opened.st_mode) &&
+           opened.st_dev == expected.st_dev && opened.st_ino == expected.st_ino;
+}
+
+/// @brief Tells whether a descriptor is an `O_PATH` one.
+/// @param descriptor Open descriptor.
+/// @return True for `O_PATH`.
+/// @throws None.
+bool is_path_descriptor(int descriptor)
+{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX fcntl.
+    const int flags = ::fcntl(descriptor, F_GETFL);
+    return flags >= 0 && (flags & O_PATH) != 0;
+}
+
+/// @brief Creates missing directories, the root included, and opens the last one of the
+///        requested kind, from a path or from an open directory.
+/// @throws std::runtime_error If a check fails.
+void test_no_follow_walk_creates_and_opens()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::path rootfs = scratch / "rootfs";
+    const alfs::core::FileDescriptor created = alfs::core::open_directory_no_follow(
+        rootfs, "var/lib/alfs", {.create = true, .path_only = false});
+    require(same_directory(created.get(), rootfs / "var/lib/alfs"),
+            "the missing root and every directory below it are created and the last one opened");
+    require(!is_path_descriptor(created.get()), "without path_only the descriptor reads");
+
+    const alfs::core::FileDescriptor path_only = alfs::core::open_directory_no_follow(
+        rootfs, "/var/lib/alfs/overlay", {.create = true, .path_only = true});
+    require(same_directory(path_only.get(), rootfs / "var/lib/alfs/overlay") &&
+                is_path_descriptor(path_only.get()),
+            "path_only opens an O_PATH descriptor, and a leading / is ignored");
+
+    const alfs::core::FileDescriptor root =
+        alfs::core::open_directory_no_follow(rootfs, "", {.create = false, .path_only = true});
+    require(same_directory(root.get(), rootfs), "an empty path opens the root itself");
+
+    const alfs::core::FileDescriptor below = alfs::core::open_directory_no_follow(
+        root.get(), rootfs, "var/./lib", {.create = false, .path_only = false});
+    require(same_directory(below.get(), rootfs / "var/lib") && !is_path_descriptor(below.get()),
+            "a walk from an open O_PATH directory opens the kind it asks for");
+    const alfs::core::FileDescriptor again = alfs::core::open_directory_no_follow(
+        below.get(), rootfs / "var/lib", ".", {.create = false, .path_only = true});
+    require(same_directory(again.get(), rootfs / "var/lib") && is_path_descriptor(again.get()),
+            "a walk without a name opens its start directory again");
+
+    fs::create_directory_symlink(rootfs, scratch / "rootfs-link");
+    const alfs::core::FileDescriptor through_link = alfs::core::open_directory_no_follow(
+        scratch / "rootfs-link", "var", {.create = false, .path_only = false});
+    require(same_directory(through_link.get(), rootfs / "var"),
+            "a link leading to the root is followed: the root is the caller's own path");
+}
+
+/// @brief Without creating, a missing root or directory gives an empty result and nothing is
+///        made.
+/// @throws std::runtime_error If a check fails.
+void test_no_follow_walk_without_create()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::path rootfs = scratch / "rootfs";
+    require(
+        !alfs::core::open_directory_no_follow(rootfs, "var", {.create = false, .path_only = false}),
+        "a missing root gives an empty result");
+    require(!fs::exists(rootfs), "a missing root is not created");
+
+    fs::create_directories(rootfs / "var");
+    for (const bool path_only : {false, true})
+    {
+        require(!alfs::core::open_directory_no_follow(rootfs, "var/lib/alfs",
+                                                      {.create = false, .path_only = path_only}),
+                "a missing directory gives an empty result");
+        const alfs::core::FileDescriptor var = alfs::core::open_directory_no_follow(
+            rootfs, "var", {.create = false, .path_only = path_only});
+        require(!alfs::core::open_directory_no_follow(var.get(), rootfs / "var", "lib",
+                                                      {.create = false, .path_only = path_only}),
+                "a missing directory below an open one gives an empty result");
+    }
+    require(fs::is_empty(rootfs / "var"), "nothing is created without create");
+}
+
+/// @brief Refuses a symbolic link in place of any directory on the way, naming it, and creates
+///        or opens nothing behind it; refuses a file there as not a directory.
+/// @throws std::runtime_error If a check fails.
+void test_no_follow_walk_refuses_links()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    const fs::path rootfs = scratch / "rootfs";
+    const fs::path outside = scratch / "outside";
+    for (const std::string place : {"var", "var/lib", "var/lib/alfs"})
+    {
+        for (const bool create : {false, true})
+        {
+            for (const bool path_only : {false, true})
+            {
+                fs::remove_all(rootfs);
+                fs::remove_all(outside);
+                fs::create_directories(outside / "lib" / "alfs");
+                fs::create_directories((rootfs / place).parent_path());
+                fs::create_directory_symlink(outside, rootfs / place);
+                const std::string error = error_of(
+                    [&]
+                    {
+                        static_cast<void>(alfs::core::open_directory_no_follow(
+                            rootfs, "var/lib/alfs/overlay",
+                            {.create = create, .path_only = path_only}));
+                    });
+                std::string message = "a link at " + place + " is refused, naming it: ";
+                message += error;
+                require(error.starts_with((rootfs / place).string() +
+                                          " is a symbolic link, which a build step may have put "
+                                          "in its place; alfs-next does not follow it out of the "
+                                          "root filesystem. Make it a directory again."),
+                        message);
+                require(fs::is_empty(outside / "lib" / "alfs"),
+                        "nothing is created behind the link at " + place);
+            }
+        }
+    }
+
+    fs::remove_all(rootfs);
+    fs::create_directories(rootfs / "var");
+    fs::create_symlink(scratch / "missing", rootfs / "var" / "lib");
+    require(error_of(
+                [&]
+                {
+                    static_cast<void>(alfs::core::open_directory_no_follow(
+                        rootfs, "var/lib", {.create = true, .path_only = true}));
+                })
+                .starts_with((rootfs / "var" / "lib").string() + " is a symbolic link"),
+            "a dangling link is refused, not created through");
+    require(!fs::exists(scratch / "missing"), "nothing is created at a dangling link's target");
+
+    fs::remove(rootfs / "var" / "lib");
+    write_text(rootfs / "var" / "lib", "not a directory\n");
+    const alfs::core::FileDescriptor var =
+        alfs::core::open_directory_no_follow(rootfs, "var", {.create = false, .path_only = false});
+    require(error_of(
+                [&]
+                {
+                    static_cast<void>(
+                        alfs::core::open_directory_no_follow(var.get(), rootfs / "var", "lib/alfs",
+                                                             {.create = true, .path_only = false}));
+                }) == (rootfs / "var" / "lib").string() + " is not a directory.",
+            "a file in place of a directory is refused as not a directory");
+    require(!error_of(
+                 [&]
+                 {
+                     static_cast<void>(alfs::core::open_directory_no_follow(
+                         rootfs, "var/../..", {.create = false, .path_only = true}));
+                 })
+                 .empty(),
+            "a path that leaves the root is refused");
+}
+
+/// @brief Names a symbolic link as one in the message for an entry of the wrong type.
+/// @throws std::runtime_error If a check fails.
+void test_wrong_type_message()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    fs::create_symlink(scratch / "elsewhere", scratch / "map");
+    fs::create_directory(scratch / "directory");
+    const alfs::core::FileDescriptor directory(
+        ::open(scratch.path().c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    require(alfs::core::wrong_type_message(directory.get(), "map", "/r/map", "a regular file") ==
+                "/r/map is a symbolic link, which a build step may have put in its place; "
+                "alfs-next does not follow it out of the root filesystem. Make it a regular file "
+                "again.",
+            "a link is named as one, with how to repair it");
+    require(alfs::core::wrong_type_message(directory.get(), "directory", "/r/directory",
+                                           "a regular file") ==
+                "/r/directory is not a regular file.",
+            "another type is named as not the expected one");
+}
+
 void test_child_descriptors_are_closed()
 {
     const int leaked = ::open("/dev/null", O_RDONLY); // no O_CLOEXEC on purpose
@@ -440,6 +643,10 @@ int main(int argc, char **argv)
               test_uninstall_does_not_follow_planted_directory_link);
     cases.run("tree_removal_stays_inside_the_root", test_tree_removal_stays_inside_the_root);
     cases.run("copy_stays_inside_the_root", test_copy_stays_inside_the_root);
+    cases.run("no_follow_walk_creates_and_opens", test_no_follow_walk_creates_and_opens);
+    cases.run("no_follow_walk_without_create", test_no_follow_walk_without_create);
+    cases.run("no_follow_walk_refuses_links", test_no_follow_walk_refuses_links);
+    cases.run("wrong_type_message", test_wrong_type_message);
     cases.run("child_descriptors_are_closed", test_child_descriptors_are_closed);
     return cases.finish();
 }
