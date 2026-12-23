@@ -94,6 +94,29 @@ private:
                                                     const std::filesystem::path &relative,
                                                     bool create);
 
+/// @brief Opens an entry below a root as a chroot into the root sees it, following its
+///        symbolic links inside the root.
+///
+/// @details Every name, the last one included, resolves as if @p root were `/` (`openat2`
+/// with `RESOLVE_IN_ROOT`): a relative link from its own directory, an absolute one from
+/// @p root, and `..` never above @p root, so a link that a build step planted never leads the
+/// lookup onto the host. Without `openat2` (kernels before 5.6, some seccomp filters) the same
+/// resolution is done one name at a time, reading each link (at most 40), and an entry swapped
+/// for a link meanwhile is not followed. The descriptor is an `O_PATH` one: it tells the
+/// entry's type (`fstat()`), and a directory's serves to look up or open its entries; it needs
+/// no permission on the entry itself.
+///
+/// @param root Directory to treat as `/`, such as a target rootfs; it is the caller's own
+///     path, so a link leading to it is followed.
+/// @param relative Path below @p root; `/` and `.` parts are skipped, `..` is refused.
+/// @return The entry (@p root itself for an empty @p relative), or an empty object when
+///     @p root or the entry is missing, a name on the way is not a directory, or the links
+///     loop.
+/// @throws std::runtime_error If @p relative holds `..`, or a lookup fails otherwise, for
+///     example for want of permission.
+[[nodiscard]] FileDescriptor open_path_in_root(const std::filesystem::path &root,
+                                               const std::filesystem::path &relative);
+
 /// @brief Describes an entry that is not of the type alfs-next needs, naming a symbolic link
 ///        as one.
 ///

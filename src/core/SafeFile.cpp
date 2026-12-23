@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -89,6 +90,36 @@ std::string joined(const std::vector<std::string> &names, std::size_t count)
     return text;
 }
 
+/// @brief Opens a path below an open root with openat2() and RESOLVE_IN_ROOT.
+///
+/// @param root_fd Open root directory.
+/// @param relative Path below the root.
+/// @param flags open() flags.
+/// @return New descriptor, or -1 with errno set: ENOSYS when the kernel lacks openat2(),
+///     which also sets openat2_unavailable, and EAGAIN when concurrent renames kept making
+///     the kernel give up.
+/// @throws None.
+int openat2_in_root(int root_fd, const std::string &relative, int flags) noexcept
+{
+    open_how how{};
+    how.flags = static_cast<std::uint64_t>(flags);
+    how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
+    for (int attempt = 0; attempt < 64; ++attempt)
+    {
+        const long result = ::syscall(SYS_openat2, root_fd, relative.c_str(), &how, sizeof how);
+        if (result >= 0)
+            return static_cast<int>(result);
+        // EAGAIN: a concurrent rename made the kernel give up; try again.
+        if (errno == EAGAIN || errno == EINTR)
+            continue;
+        if (errno == ENOSYS)
+            openat2_unavailable.store(true, std::memory_order_relaxed);
+        return -1;
+    }
+    errno = EAGAIN;
+    return -1;
+}
+
 /// @brief Opens a directory below an open root as if the root were `/`.
 ///
 /// @details Uses openat2() with RESOLVE_IN_ROOT; without it, walks the names
@@ -114,27 +145,9 @@ int open_directory_beneath(int root_fd, const std::vector<std::string> &names) n
     }
     if (!openat2_unavailable.load(std::memory_order_relaxed))
     {
-        open_how how{};
-        how.flags = static_cast<std::uint64_t>(O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
-        for (int attempt = 0; attempt < 64; ++attempt)
-        {
-            const long result = ::syscall(SYS_openat2, root_fd, relative.c_str(), &how, sizeof how);
-            if (result >= 0)
-                return static_cast<int>(result);
-            // EAGAIN: a concurrent rename made the kernel give up; try again.
-            if (errno == EAGAIN || errno == EINTR)
-                continue;
-            if (errno != ENOSYS)
-                return -1;
-            openat2_unavailable.store(true, std::memory_order_relaxed);
-            break;
-        }
-        if (!openat2_unavailable.load(std::memory_order_relaxed))
-        {
-            errno = EAGAIN;
-            return -1;
-        }
+        const int fd = openat2_in_root(root_fd, relative, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd >= 0 || errno != ENOSYS)
+            return fd;
     }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX fcntl.
     int current = ::fcntl(root_fd, F_DUPFD_CLOEXEC, 0);
@@ -150,6 +163,111 @@ int open_directory_beneath(int root_fd, const std::vector<std::string> &names) n
         current = next;
     }
     return current;
+}
+
+/// @brief Most symbolic links one lookup follows, as in the kernel.
+constexpr int kMaxSymbolicLinks = 40;
+
+/// @brief Reads the target of a symbolic link.
+/// @param directory Open directory holding the link.
+/// @param name Link name in @p directory.
+/// @param error Set to the errno of a failure.
+/// @return The target, or no value on failure.
+/// @throws std::bad_alloc If memory runs out.
+std::optional<std::string> read_link_at(int directory, const std::string &name, int &error)
+{
+    std::string target(256, '\0');
+    while (true)
+    {
+        const ssize_t length = ::readlinkat(directory, name.c_str(), target.data(), target.size());
+        if (length < 0)
+        {
+            error = errno;
+            return std::nullopt;
+        }
+        // A target that fills the buffer may be cut short: read it again into a larger one.
+        if (static_cast<std::size_t>(length) < target.size())
+        {
+            target.resize(static_cast<std::size_t>(length));
+            return target;
+        }
+        target.resize(target.size() * 2);
+    }
+}
+
+/// @brief Opens a path below an open root as `RESOLVE_IN_ROOT` does, one name at a time, for
+///        kernels without openat2().
+///
+/// @details Each name is looked up without following a link. A link's target takes its place,
+/// from the root when it is absolute, and `..` never climbs above the root. An entry is opened
+/// with `O_NOFOLLOW`, so one swapped for a link after its lookup is opened itself and leads no
+/// further.
+///
+/// @param root_fd Open root directory.
+/// @param names Names below the root.
+/// @param error Set to the errno of a failure: ELOOP after kMaxSymbolicLinks links.
+/// @return An `O_PATH` descriptor of the entry, or an empty object on failure.
+/// @throws std::bad_alloc If memory runs out.
+FileDescriptor open_path_beneath_by_names(int root_fd, const std::vector<std::string> &names,
+                                          int &error)
+{
+    std::deque<std::string> pending(names.begin(), names.end());
+    // The entries from the root down to the current one; the root itself is not among them.
+    std::vector<FileDescriptor> entries;
+    int links = 0;
+    while (!pending.empty())
+    {
+        const std::string name = std::move(pending.front());
+        pending.pop_front();
+        // A part that starts with a slash is the root of an absolute target, never a name:
+        // looked up as one, it would leave the root.
+        if (name.empty() || name == "." || name.starts_with('/'))
+            continue;
+        if (name == "..")
+        {
+            if (!entries.empty())
+                entries.pop_back();
+            continue;
+        }
+        const int parent = entries.empty() ? root_fd : entries.back().get();
+        struct stat status{};
+        if (::fstatat(parent, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            error = errno;
+            return {};
+        }
+        if (S_ISLNK(status.st_mode))
+        {
+            if (++links > kMaxSymbolicLinks)
+            {
+                error = ELOOP;
+                return {};
+            }
+            const std::optional<std::string> target = read_link_at(parent, name, error);
+            if (!target)
+                return {};
+            if (target->starts_with('/'))
+                entries.clear();
+            std::vector<std::string> parts;
+            for (const std::filesystem::path &part : std::filesystem::path(*target))
+                parts.push_back(part.string());
+            pending.insert(pending.begin(), parts.begin(), parts.end());
+            continue;
+        }
+        FileDescriptor entry(::openat(parent, name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+        if (!entry)
+        {
+            error = errno;
+            return {};
+        }
+        entries.push_back(std::move(entry));
+    }
+    if (!entries.empty())
+        return std::move(entries.back());
+    FileDescriptor root(::openat(root_fd, ".", O_PATH | O_CLOEXEC));
+    if (!root)
+        error = errno;
+    return root;
 }
 
 /// @brief Builds an error for a failed system call.
@@ -607,6 +725,40 @@ FileDescriptor open_directory_in_root(const std::filesystem::path &root,
         current = FileDescriptor(next);
     }
     return current;
+}
+
+FileDescriptor open_path_in_root(const std::filesystem::path &root,
+                                 const std::filesystem::path &relative)
+{
+    const std::vector<std::string> names = names_of(relative);
+    // The root is the caller's own path, not something inside a target: a link leading to it is
+    // followed.
+    const FileDescriptor root_directory(::open(root.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    if (!root_directory)
+    {
+        const int error = errno;
+        if (error == ENOENT)
+            return {};
+        throw failure("Cannot open root directory", root, error);
+    }
+    FileDescriptor entry;
+    int error = ENOSYS;
+    if (!openat2_unavailable.load(std::memory_order_relaxed))
+    {
+        // Without O_NOFOLLOW, a link in the last name is followed too, inside the root.
+        const int fd =
+            openat2_in_root(root_directory.get(), names.empty() ? "." : joined(names, names.size()),
+                            O_PATH | O_CLOEXEC);
+        error = fd < 0 ? errno : 0;
+        entry = FileDescriptor(fd);
+    }
+    if (error == ENOSYS)
+        entry = open_path_beneath_by_names(root_directory.get(), names, error);
+    if (entry)
+        return entry;
+    if (error == ENOENT || error == ENOTDIR || error == ELOOP)
+        return {};
+    throw failure("Cannot open", root / relative, error);
 }
 
 std::string wrong_type_message(int directory, const std::string &name,

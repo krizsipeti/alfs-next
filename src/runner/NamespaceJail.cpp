@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,58 +33,102 @@ namespace alfs::runner
 {
 namespace
 {
-/// @brief Checks whether the chroot has a shell and dynamic loader for LD_PRELOAD.
+/// @brief Returns the type of an entry of the chroot as the chroot sees it.
+///
+/// @details The path resolves inside the rootfs (core::open_path_in_root()), links included:
+/// a link that a build step planted is followed as the chroot would follow it, never onto the
+/// host.
+/// @param rootfs Target root filesystem bound as the chroot.
+/// @param relative Path below @p rootfs.
+/// @return The file type bits of `st_mode` (`S_IFREG`, `S_IFDIR`, ...), or 0 when the entry is
+///     missing or cannot be looked up.
+/// @throws None.
+mode_t chroot_entry_type(const std::filesystem::path &rootfs,
+                         const std::filesystem::path &relative) noexcept
+{
+    try
+    {
+        const core::FileDescriptor entry = core::open_path_in_root(rootfs, relative);
+        struct stat status{};
+        if (entry && ::fstat(entry.get(), &status) == 0)
+            return status.st_mode & S_IFMT;
+    }
+    catch (const std::exception &)
+    {
+        // Ignored: an entry that cannot be looked up counts as missing.
+    }
+    return 0;
+}
+
+/// @brief Checks whether a library directory of the chroot holds a dynamic loader.
 ///
 /// @param rootfs Target root filesystem bound as the chroot.
-/// @return True when a supported shell and a recognizable loader are present.
+/// @param directory Library directory below @p rootfs, such as `usr/lib`; it and its entries
+///     resolve inside @p rootfs, links included (core::open_path_in_root()).
+/// @return True when an entry with a loader's name exists as the chroot sees it; false
+///     otherwise, also when the directory cannot be read.
+/// @throws None.
+bool holds_dynamic_loader(const std::filesystem::path &rootfs,
+                          const std::filesystem::path &directory) noexcept
+{
+    try
+    {
+        const core::FileDescriptor entry = core::open_path_in_root(rootfs, directory);
+        if (!entry)
+            return false;
+        // The descriptor is an O_PATH one: open the directory it names for reading.
+        const int listing = ::openat(entry.get(), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (listing < 0)
+            return false;
+        const std::unique_ptr<DIR, int (*)(DIR *)> stream(::fdopendir(listing), &::closedir);
+        if (!stream)
+        {
+            (void)::close(listing);
+            return false;
+        }
+        // The stream is private, and on Linux (glibc, musl) readdir() keeps its result in the
+        // stream's own buffer.
+        // NOLINTNEXTLINE(concurrency-mt-unsafe)
+        while (const dirent *item = ::readdir(stream.get()))
+        {
+            const std::string_view name = item->d_name;
+            const bool loader_name = name.starts_with("ld-linux") || name.starts_with("ld-musl") ||
+                                     name.starts_with("ld-") || name == "ld.so" ||
+                                     name.starts_with("ld64.so");
+            if (loader_name && chroot_entry_type(rootfs, directory / name) != 0)
+                return true;
+        }
+    }
+    catch (const std::exception &)
+    {
+        // Ignored: a directory that cannot be read holds no loader the check can use.
+    }
+    return false;
+}
+
+/// @brief Checks whether the chroot has a shell and dynamic loader for LD_PRELOAD.
+///
+/// @details Both are looked up as the chroot sees them (core::open_path_in_root()): they are
+/// usually symbolic links themselves, and a link a build step planted, in place of `/lib` or
+/// `/bin` for example, must not make the check judge the host's files.
+/// @param rootfs Target root filesystem bound as the chroot.
+/// @return True when one of the shells is a regular file and a library directory holds a
+///     loader, as the chroot sees them.
 /// @throws None.
 bool supports_dynamic_preload(const std::filesystem::path &rootfs)
 {
-    const std::array<std::filesystem::path, 4> shells = {
-        rootfs / "bin" / "sh", rootfs / "bin" / "bash", rootfs / "usr" / "bin" / "sh",
-        rootfs / "usr" / "bin" / "bash"};
+    constexpr std::array<std::string_view, 4> kShells = {"bin/sh", "bin/bash", "usr/bin/sh",
+                                                         "usr/bin/bash"};
     const bool shell_present =
-        std::ranges::any_of(shells,
-                            [](const std::filesystem::path &shell)
-                            {
-                                std::error_code error;
-                                return std::filesystem::is_regular_file(shell, error) ||
-                                       std::filesystem::is_symlink(shell, error);
-                            });
+        std::ranges::any_of(kShells, [&rootfs](std::string_view shell)
+                            { return chroot_entry_type(rootfs, shell) == S_IFREG; });
     if (!shell_present)
         return false;
 
-    const std::array<std::filesystem::path, 4> library_directories = {
-        rootfs / "lib", rootfs / "lib64", rootfs / "usr" / "lib", rootfs / "usr" / "lib64"};
-    for (const std::filesystem::path &directory : library_directories)
-    {
-        std::error_code error;
-        std::filesystem::directory_iterator current(
-            directory, std::filesystem::directory_options::skip_permission_denied, error);
-        if (error)
-            continue;
-
-        const std::filesystem::directory_iterator end;
-        while (current != end)
-        {
-            const std::string filename = current->path().filename().string();
-            const bool loader_name = filename.starts_with("ld-linux") ||
-                                     filename.starts_with("ld-musl") ||
-                                     filename.starts_with("ld-") || filename == "ld.so" ||
-                                     filename.starts_with("ld64.so");
-            if (loader_name)
-            {
-                std::error_code exists_error;
-                if (std::filesystem::exists(current->path(), exists_error) && !exists_error)
-                    return true;
-            }
-
-            current.increment(error);
-            if (error)
-                break;
-        }
-    }
-    return false;
+    constexpr std::array<std::string_view, 4> kLibraryDirectories = {"lib", "lib64", "usr/lib",
+                                                                     "usr/lib64"};
+    return std::ranges::any_of(kLibraryDirectories, [&rootfs](std::string_view directory)
+                               { return holds_dynamic_loader(rootfs, directory); });
 }
 
 /// @brief Keeps a looked-up preload library, warning when it is missing.

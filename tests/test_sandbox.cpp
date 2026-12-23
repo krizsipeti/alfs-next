@@ -571,6 +571,95 @@ void test_preload_mount_point_links()
     }
 }
 
+/// @brief Tells whether a run binds the ownership recorder into the chroot, which it does only
+///        when the preload check found a shell and a dynamic loader there.
+/// @param run The run.
+/// @param recorder The built ownership recorder.
+/// @return True when the recorder is among the arguments.
+/// @throws None.
+bool binds_recorder(const FakeRun &run, const std::filesystem::path &recorder)
+{
+    return std::ranges::find(run.args, recorder.string()) != run.args.end();
+}
+
+/// @brief Returns an absolute path that names nothing on the host, for a link whose target
+///        exists only inside the rootfs.
+/// @param fixture The fixture; its unique directory name makes the path unique.
+/// @param name File name.
+/// @return `/<the fixture's directory name>/<name>`.
+/// @throws std::bad_alloc If memory runs out.
+std::filesystem::path only_in_rootfs(const LinkFixture &fixture, std::string_view name)
+{
+    return std::filesystem::path("/") / fixture.temp.path().filename() / name;
+}
+
+/// @brief Looks for the chroot's shell inside the rootfs: a link that a build step put in place
+///        of `/bin`, to a host directory holding a shell, gives the chroot no shell, while a
+///        shell that is an absolute link resolving inside the rootfs counts.
+/// @throws std::runtime_error If a check fails.
+void test_preload_shell_in_rootfs()
+{
+    namespace fs = std::filesystem;
+    const fs::path recorder = alfs::runner::ownership_recorder_path();
+    require(!recorder.empty(), "The test needs the built ownership recorder.");
+    const LinkFixture fixture;
+    write_text(fixture.host / "sh", "");
+    write_text(fixture.rootfs / "lib" / "ld-linux.so.2", "");
+    fs::create_directory_symlink(fixture.host, fixture.rootfs / "bin");
+    const alfs::runner::NamespaceJail jail(fixture.rootfs,
+                                           alfs::runner::OwnershipRecording::Rootfs);
+    const FakeRun planted = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(planted.status == 0,
+            "A run with a link in place of /bin should start: " + planted.error);
+    require(!binds_recorder(planted, recorder),
+            "A shell behind a link to a host directory is not the chroot's shell.");
+
+    fs::remove(fixture.rootfs / "bin");
+    const fs::path shell = only_in_rootfs(fixture, "bash");
+    write_text(fixture.rootfs / shell.relative_path(), "");
+    fs::create_directories(fixture.rootfs / "bin");
+    fs::create_symlink(shell, fixture.rootfs / "bin" / "sh");
+    const FakeRun linked = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(linked.status == 0 && binds_recorder(linked, recorder),
+            "A shell that is an absolute link inside the rootfs is the chroot's shell: " +
+                linked.error);
+}
+
+/// @brief Looks for the chroot's dynamic loader inside the rootfs: a link that a build step put
+///        in place of `/lib`, to a host directory holding a loader, gives the chroot no loader,
+///        while a loader that is an absolute link resolving only inside the rootfs counts.
+///
+/// @details musl installs its loader as such a link (`/lib/ld-musl-x86_64.so.1` to
+/// `/usr/lib/libc.so`), which, followed from the host, names the host's file.
+/// @throws std::runtime_error If a check fails.
+void test_preload_loader_in_rootfs()
+{
+    namespace fs = std::filesystem;
+    const fs::path recorder = alfs::runner::ownership_recorder_path();
+    require(!recorder.empty(), "The test needs the built ownership recorder.");
+    const LinkFixture fixture;
+    write_text(fixture.rootfs / "bin" / "sh", "");
+    write_text(fixture.host / "ld-linux.so.2", "");
+    fs::create_directory_symlink(fixture.host, fixture.rootfs / "lib");
+    const alfs::runner::NamespaceJail jail(fixture.rootfs,
+                                           alfs::runner::OwnershipRecording::Rootfs);
+    const FakeRun planted = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(planted.status == 0,
+            "A run with a link in place of /lib should start: " + planted.error);
+    require(!binds_recorder(planted, recorder),
+            "A loader behind a link to a host directory is not the chroot's loader.");
+
+    fs::remove(fixture.rootfs / "lib");
+    const fs::path library = only_in_rootfs(fixture, "libc.so");
+    write_text(fixture.rootfs / library.relative_path(), "");
+    fs::create_directories(fixture.rootfs / "lib");
+    fs::create_symlink(library, fixture.rootfs / "lib" / "ld-musl-x86_64.so.1");
+    const FakeRun linked = fixture.bwrap.run(jail, alfs::core::ExecContext::ChrootRoot);
+    require(linked.status == 0 && binds_recorder(linked, recorder),
+            "A loader that is an absolute link inside the rootfs is the chroot's loader: " +
+                linked.error);
+}
+
 /// @brief Removes a mount point file from the directory it was made in, even when a build step
 ///        put a link to a host directory in that directory's place during the run.
 ///
@@ -1248,6 +1337,10 @@ int main(int argc, char **argv)
               test_resolver_link_target_in_root);
     cases.run("a link in place of /usr keeps the recorder's mount point off the host",
               test_preload_mount_point_links);
+    cases.run("the preload check looks for the shell inside the rootfs",
+              test_preload_shell_in_rootfs);
+    cases.run("the preload check looks for the loader inside the rootfs",
+              test_preload_loader_in_rootfs);
     cases.run("mount points are removed from the directory they were made in",
               test_mount_point_removal_after_swap);
     cases.run("containment", test_containment);

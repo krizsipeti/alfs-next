@@ -1,12 +1,17 @@
 /// @file test_safe_file.cpp
-/// @brief Durable, symlink-safe writes into a target and descriptor hygiene of forked children.
+/// @brief Durable, symlink-safe writes into a target, lookups inside it, and descriptor hygiene
+///        of forked children.
 
 #include "alfs/core/ChildDescriptors.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/runner/InstalledDatabase.hpp"
 #include "alfs/runner/PackageManifest.hpp"
 
+#include <array>
+#include <cerrno>
+#include <cstddef>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,7 +21,12 @@
 #include <string_view>
 
 #include <fcntl.h>
+#include <linux/filter.h>
+#include <linux/openat2.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -593,6 +603,155 @@ void test_wrong_type_message()
             "another type is named as not the expected one");
 }
 
+/// @brief Exit status of the child of test_path_in_root_without_openat2() when it cannot
+///        install a seccomp filter.
+constexpr int kNoSeccompFilter = 3;
+
+/// @brief Tells whether a descriptor names a regular file.
+/// @param descriptor Open descriptor, or -1.
+/// @param path Regular file it should name, reached without a symbolic link.
+/// @return True when both are the same regular file (device and inode).
+/// @throws None.
+bool same_regular_file(int descriptor, const fs::path &path)
+{
+    struct stat opened{};
+    struct stat expected{};
+    return descriptor >= 0 && ::fstat(descriptor, &opened) == 0 &&
+           ::lstat(path.c_str(), &expected) == 0 && S_ISREG(opened.st_mode) &&
+           opened.st_dev == expected.st_dev && opened.st_ino == expected.st_ino;
+}
+
+/// @brief Checks open_path_in_root() on a rootfs whose shell, loader, and library directory are
+///        symbolic links, next to links that name host paths.
+/// @param scratch Empty directory for the rootfs and a host directory.
+/// @throws std::runtime_error If a check fails.
+void check_path_in_root(const fs::path &scratch)
+{
+    using alfs::core::open_path_in_root;
+    const fs::path rootfs = scratch / "rootfs";
+    const fs::path outside = scratch / "outside";
+    fs::create_directories(outside);
+    write_text(outside / "sh", "host\n");
+    fs::create_directories(rootfs / "usr" / "bin");
+    fs::create_directories(rootfs / "usr" / "lib");
+    fs::create_directories(rootfs / "lib64");
+    write_text(rootfs / "usr" / "bin" / "bash", "");
+    write_text(rootfs / "usr" / "lib" / "libc.so", "");
+    fs::create_directory_symlink("usr/bin", rootfs / "bin");
+    fs::create_symlink("bash", rootfs / "usr" / "bin" / "sh");
+    fs::create_symlink("/usr/lib/libc.so", rootfs / "lib64" / "ld-musl-x86_64.so.1");
+    fs::create_symlink("../../../../../../../../usr/bin/bash", rootfs / "lib64" / "climbing");
+    fs::create_directory_symlink(outside, rootfs / "planted");
+    fs::create_symlink(outside / "sh", rootfs / "planted-file");
+    fs::create_symlink("loop-b", rootfs / "loop-a");
+    fs::create_symlink("loop-a", rootfs / "loop-b");
+
+    require(same_regular_file(open_path_in_root(rootfs, "bin/sh").get(), rootfs / "usr/bin/bash"),
+            "relative links on the way and in the last name are followed inside the root");
+    require(same_regular_file(open_path_in_root(rootfs, "/lib64/ld-musl-x86_64.so.1").get(),
+                              rootfs / "usr/lib/libc.so"),
+            "an absolute link resolves from the root");
+    require(same_regular_file(open_path_in_root(rootfs, "lib64/climbing").get(),
+                              rootfs / "usr/bin/bash"),
+            "`..` in a link never climbs above the root");
+    require(!open_path_in_root(rootfs, "planted/sh"),
+            "a link to a host directory leads into the root, where nothing is");
+    require(!open_path_in_root(rootfs, "planted-file"),
+            "a link to a host file leads into the root, where nothing is");
+    require(!open_path_in_root(rootfs, "loop-a"), "links that loop give no entry");
+    require(!open_path_in_root(rootfs, "usr/bin/bash/sh"), "a file on the way gives no entry");
+    require(!open_path_in_root(rootfs, "missing"), "a missing entry gives none");
+    require(!open_path_in_root(scratch / "no-root", "bin/sh"), "a missing root gives no entry");
+    const alfs::core::FileDescriptor directory = open_path_in_root(rootfs, "bin");
+    require(same_directory(directory.get(), rootfs / "usr/bin") &&
+                is_path_descriptor(directory.get()),
+            "a link to a directory gives an O_PATH descriptor of that directory");
+    require(same_directory(open_path_in_root(rootfs, "").get(), rootfs),
+            "an empty path opens the root itself");
+    require(!error_of([&] { static_cast<void>(open_path_in_root(rootfs, "usr/../..")); }).empty(),
+            "a path that leaves the root is refused");
+}
+
+/// @brief Makes openat2() fail with ENOSYS in the calling process, as on kernels before 5.6.
+/// @return True when the seccomp filter is in place.
+/// @throws None.
+bool hide_openat2() noexcept
+{
+    std::array<sock_filter, 4> filter = {{
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat2, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    }};
+    sock_fprog program{};
+    program.len = static_cast<unsigned short>(filter.size());
+    program.filter = filter.data();
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX prctl.
+    if (::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
+        return false;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): seccomp() has no libc wrapper.
+    return ::syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &program) == 0;
+}
+
+/// @brief Opens entries as a chroot into the root sees them, following its links inside it.
+/// @throws std::runtime_error If a check fails.
+void test_path_in_root()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    check_path_in_root(scratch.path());
+}
+
+/// @brief Resolves the same way without openat2(), as on kernels before 5.6: the checks run in
+///        a child process whose openat2() calls fail with ENOSYS.
+/// @throws std::runtime_error If a check fails.
+void test_path_in_root_without_openat2()
+{
+    const alfs::test::TempDir scratch("alfs-safe-file");
+    // The child must not write what is still buffered a second time.
+    std::cout.flush();
+    std::cerr.flush();
+    const pid_t child = ::fork();
+    require(child >= 0, "fork() failed");
+    if (child == 0)
+    {
+        int code = 0;
+        try
+        {
+            if (!hide_openat2())
+            {
+                code = kNoSeccompFilter;
+            }
+            else
+            {
+                open_how how{};
+                how.flags = O_PATH | O_CLOEXEC;
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): no libc wrapper.
+                const long result = ::syscall(SYS_openat2, AT_FDCWD, "/", &how, sizeof how);
+                require(result < 0 && errno == ENOSYS, "the filter hides openat2()");
+                check_path_in_root(scratch.path());
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << error.what() << '\n';
+            code = 1;
+        }
+        ::_exit(code);
+    }
+    int status = 0;
+    pid_t waited = ::waitpid(child, &status, 0);
+    while (waited < 0 && errno == EINTR)
+        waited = ::waitpid(child, &status, 0);
+    require(waited == child, "the child process is reaped");
+    if (WIFEXITED(status) && WEXITSTATUS(status) == kNoSeccompFilter)
+    {
+        alfs::test::skip_check("a seccomp filter that hides openat2() from a child process");
+        return;
+    }
+    require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "the lookup without openat2() works as with it (the child's message is above)");
+}
+
 void test_child_descriptors_are_closed()
 {
     const int leaked = ::open("/dev/null", O_RDONLY); // no O_CLOEXEC on purpose
@@ -647,6 +806,8 @@ int main(int argc, char **argv)
     cases.run("no_follow_walk_without_create", test_no_follow_walk_without_create);
     cases.run("no_follow_walk_refuses_links", test_no_follow_walk_refuses_links);
     cases.run("wrong_type_message", test_wrong_type_message);
+    cases.run("path_in_root", test_path_in_root);
+    cases.run("path_in_root_without_openat2", test_path_in_root_without_openat2);
     cases.run("child_descriptors_are_closed", test_child_descriptors_are_closed);
     return cases.finish();
 }
