@@ -306,6 +306,10 @@ add_executable(test_custom_build test_custom_build.cpp)
 target_link_libraries(test_custom_build PRIVATE alfs_core)
 add_test(NAME CustomBuildTest COMMAND test_custom_build)
 
+add_executable(test_cargo_vendor test_cargo_vendor.cpp)
+target_link_libraries(test_cargo_vendor PRIVATE alfs_runner)
+add_test(NAME CargoVendorTest COMMAND test_cargo_vendor)
+
 add_executable(test_dependency_scan test_dependency_scan.cpp)
 target_link_libraries(test_dependency_scan PRIVATE alfs_core)
 target_compile_definitions(test_dependency_scan PRIVATE ALFS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

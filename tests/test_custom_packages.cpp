@@ -271,7 +271,12 @@ void test_lock_round_trip()
     const fs::path lock_path = dir.path() / "custom.lock";
     require(alfs::core::read_custom_lock(lock_path).empty(), "a missing lock is empty");
     alfs::core::CustomLock lock;
-    lock.emplace("hello", hello_release(R"T({"repo":"example/hello","type":"github"})T"));
+    alfs::core::CustomRelease hello =
+        hello_release(R"T({"repo":"example/hello","type":"github"})T");
+    hello.dependencies = {"cmake:zlib", "pkg-config:glib-2.0"};
+    hello.crates = {{.name = "serde", .version = "1.0.219", .sha256 = std::string(kDigest)},
+                    {.name = "syn", .version = "2.0.1-rc.1", .sha256 = std::string(kDigest)}};
+    lock.emplace("hello", hello);
     alfs::core::CustomRelease minimal =
         hello_release("{\"type\":\"html\",\"note\":\"a\\\\b\x01\"}");
     minimal.tag.clear();
@@ -321,6 +326,16 @@ source = "{}"
         {"sha256 = \"6b86", "sha256 = \"zz86"},
         {"version = \"2.4.1\"", "version = \"-1\""},
         {"source = \"{}\"", "source = \"\""}};
+    for (const auto &[line, expected] : std::vector<std::pair<std::string, std::string>>{
+             {"dependencies = [\"glib-2.0\"]\n", "Invalid dependency of 'hello'"},
+             {"crates = [\"serde@1.0:abc\"]\n", "Invalid crate of 'hello'"},
+             {"crates = [\"../x@1.0:" + std::string(kDigest) + "\"]\n",
+              "Invalid crate of 'hello'"}})
+    {
+        write_text(lock_path, entry + line);
+        require_error([&] { static_cast<void>(alfs::core::read_custom_lock(lock_path)); }, expected,
+                      line);
+    }
     for (const auto &[original, replacement] : broken)
     {
         std::string text = entry;
@@ -351,6 +366,37 @@ void test_loader_uses_lock()
                 node.artifacts.front().hash_algo == "sha256" &&
                 node.artifacts.back().filename == "hello-fix.patch",
             "the locked archive comes first, the recipe's patch after it");
+}
+
+/// @brief Checks that a Cargo recipe's locked crates become artifacts and a vendor step.
+/// @throws std::runtime_error If the node lacks the crates or the step.
+void test_loader_vendors_crates()
+{
+    const alfs::test::TempDir dir("alfs-custom-cargo");
+    const fs::path file = dir.path() / "custom.toml";
+    write_text(file, "[[package]]\nid = \"hello\"\nbuild = \"cargo\"\n"
+                     "source = { type = \"github\", repo = \"example/hello\" }\n");
+    const alfs::core::CustomRecipe recipe = alfs::core::read_custom_recipes(file).front();
+    alfs::core::CustomRelease release =
+        hello_release(alfs::core::custom_source_key(*recipe.source, ""));
+    release.crates = {{.name = "libc", .version = "0.2.170", .sha256 = std::string(kDigest)},
+                      {.name = "serde", .version = "1.0.219", .sha256 = std::string(kDigest)}};
+    alfs::core::write_custom_lock(alfs::core::custom_lock_path(file), {{"hello", release}},
+                                  "custom.toml");
+    const alfs::core::PackageNode node =
+        alfs::parser::BookLoader::load_custom_packages(file).front();
+    require(node.artifacts.size() == 3 && node.artifacts[0].filename == "hello-2.4.1.tar.xz" &&
+                node.artifacts[1].filename == "libc-0.2.170.crate" &&
+                node.artifacts[1].url ==
+                    "https://static.crates.io/crates/libc/libc-0.2.170.crate" &&
+                node.artifacts[1].checksum == kDigest &&
+                node.artifacts[2].filename == "serde-1.0.219.crate",
+            "the release first, then its crates");
+    require(!node.steps.empty() && node.steps.front().role == alfs::core::CommandRole::Configure &&
+                node.steps.front().commands.front().find("serde-1.0.219 " + std::string(kDigest)) !=
+                    std::string::npos &&
+                node.steps.at(1).commands.front().starts_with("cargo build"),
+            "the vendor step comes before the cargo build");
 }
 
 /// @brief Checks the messages for a missing or outdated lock entry.
@@ -434,6 +480,7 @@ int main(int argc, char **argv)
     cases.run("lock_errors", test_lock_errors);
     cases.run("loader_uses_lock", test_loader_uses_lock);
     cases.run("loader_needs_current_lock", test_loader_needs_current_lock);
+    cases.run("loader_vendors_crates", test_loader_vendors_crates);
     cases.run("loader_lists_unlocked", test_loader_lists_unlocked);
     cases.run("plan_hash_follows_lock", test_plan_hash_follows_lock);
     return cases.finish();

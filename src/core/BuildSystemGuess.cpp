@@ -29,13 +29,14 @@ struct MarkerFile
 };
 
 /// @brief Marker files after `pyproject.toml`, which needs a look inside first.
-constexpr std::array<MarkerFile, 10> kMarkerFiles = {{
+constexpr std::array<MarkerFile, 11> kMarkerFiles = {{
     {.name = "meson.build", .system = CustomBuildSystem::Meson},
     {.name = "configure", .system = CustomBuildSystem::Autotools},
     {.name = "CMakeLists.txt", .system = CustomBuildSystem::CMake},
     {.name = "configure.ac", .system = CustomBuildSystem::Autoreconf},
     {.name = "configure.in", .system = CustomBuildSystem::Autoreconf},
     {.name = "setup.py", .system = CustomBuildSystem::Python},
+    {.name = "Cargo.toml", .system = CustomBuildSystem::Cargo},
     {.name = "Makefile.PL", .system = CustomBuildSystem::Perl},
     {.name = "GNUmakefile", .system = CustomBuildSystem::Make},
     {.name = "makefile", .system = CustomBuildSystem::Make},
@@ -219,9 +220,13 @@ BuildSystemGuess guess_build_system(const std::vector<std::string> &top_files,
             add_make_prefix(guess, read_file);
     }
     add_other_systems(guess, top_files);
+    const bool cargo = guess.system == CustomBuildSystem::Cargo;
+    if (cargo && !has_file(top_files, "Cargo.lock"))
+        guess.notes.emplace_back("Cargo.toml without Cargo.lock: the crates cannot be pinned "
+                                 "and downloaded ahead of the offline build");
     for (const auto &[name, what] : kNetworkBuildFiles)
     {
-        if (has_file(top_files, name))
+        if (has_file(top_files, name) && !(cargo && name == "Cargo.toml"))
             guess.notes.push_back(std::string(name) + ": " + std::string(what) +
                                   " are downloaded while building, which the offline build "
                                   "sandbox refuses");

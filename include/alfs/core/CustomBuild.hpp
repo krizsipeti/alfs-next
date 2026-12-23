@@ -30,6 +30,9 @@ enum class CustomBuildSystem : std::uint8_t
     Python,
     /// @brief `Makefile.PL`: `perl Makefile.PL`, then `make`.
     Perl,
+    /// @brief `Cargo.toml` with `Cargo.lock`: the locked crates unpacked into `vendor`
+    ///        (core::cargo_vendor_step()), then `cargo build` and `cargo install` offline.
+    Cargo,
 };
 
 /// @brief The build settings of a recipe whose commands come from a template.
@@ -90,8 +93,9 @@ struct CustomBuild
 
 /// @brief Returns the package a template needs beyond the base system.
 /// @param system Build system.
-/// @return `cmake` (resolved like any unprefixed dependency) for CMake; empty for the
-///         others, whose tools (Meson, Ninja, Autotools, pip, Perl) LFS installs.
+/// @return `cmake` for CMake and `rust` for Cargo (resolved like any unprefixed
+///         dependency); empty for the others, whose tools (Meson, Ninja, Autotools, pip,
+///         Perl) LFS installs.
 /// @throws None.
 [[nodiscard]] std::string_view custom_build_tool(CustomBuildSystem system);
 

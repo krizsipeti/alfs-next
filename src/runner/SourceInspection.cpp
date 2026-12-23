@@ -1,6 +1,7 @@
 #include "alfs/runner/SourceInspection.hpp"
 
 #include "alfs/core/BuildSystemGuess.hpp"
+#include "alfs/core/CargoVendor.hpp"
 #include "alfs/core/DependencyScan.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 
@@ -84,6 +85,32 @@ void read_declared_dependencies(const std::filesystem::path &archive,
     }
     inspection.dependencies = core::merge_declared_dependencies(declared);
 }
+/// @brief Reads the crates of the top-level `Cargo.lock`.
+/// @param inspection Inspection with its top files; its crates or crates error are set.
+/// @param read_file Reads a top-level file of at most kInspectedFileLimit bytes.
+/// @throws std::runtime_error If the archive cannot be read.
+void read_cargo_lock(SourceInspection &inspection, const core::SourceFileReader &read_file)
+{
+    if (std::ranges::find(inspection.top_files, "Cargo.lock") == inspection.top_files.end())
+    {
+        inspection.crates_error = "the release has no Cargo.lock";
+        return;
+    }
+    const std::optional<std::string> text = read_file("Cargo.lock");
+    if (!text)
+    {
+        inspection.crates_error = "Cargo.lock is larger than the inspected file limit";
+        return;
+    }
+    try
+    {
+        inspection.crates = core::parse_cargo_lock(*text);
+    }
+    catch (const std::runtime_error &error)
+    {
+        inspection.crates_error = error.what();
+    }
+}
 } // namespace
 
 SourceInspection inspect_source_archive(const std::filesystem::path &archive)
@@ -111,6 +138,7 @@ SourceInspection inspect_source_archive(const std::filesystem::path &archive)
     };
     inspection.build = core::guess_build_system(inspection.top_files, read_file);
     read_declared_dependencies(archive, members, inspection);
+    read_cargo_lock(inspection, read_file);
     return inspection;
 }
 

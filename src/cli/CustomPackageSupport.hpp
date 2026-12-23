@@ -7,6 +7,7 @@
 #include "alfs/core/DependencyMatch.hpp"
 #include "alfs/core/PackageNode.hpp"
 #include "alfs/runner/SourceFetch.hpp"
+#include "alfs/runner/SourceInspection.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -101,5 +102,16 @@ load_dependency_context(const core::DistroConfig &config,
 /// @throws std::bad_alloc If memory runs out.
 [[nodiscard]] std::vector<std::string>
 declared_dependency_keys(const std::vector<core::DeclaredDependency> &declared);
+
+/// @brief Returns the crates a `build = "cargo"` release vendors.
+/// @param inspection What the release archive told.
+/// @param id Package ID, for the message.
+/// @param version Version of the release, for the message.
+/// @return The crates of its `Cargo.lock`.
+/// @throws std::runtime_error If the release has no usable `Cargo.lock`: without it the
+///         offline build cannot get its crates.
+[[nodiscard]] const std::vector<core::VendoredCrate> &
+cargo_release_crates(const runner::SourceInspection &inspection, const std::string &id,
+                     const std::string &version);
 
 } // namespace alfs::cli

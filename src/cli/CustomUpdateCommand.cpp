@@ -199,9 +199,18 @@ void update_release(CustomUpdateRun &run, const core::CustomRecipe &recipe,
     // one that cannot be read is still locked, with a warning.
     std::optional<runner::SourceInspection> inspection;
     std::string inspection_error;
-    const runner::ReleaseInspector inspect =
-        [&inspection, &inspection_error](const std::filesystem::path &file)
+    const bool cargo = recipe.build && recipe.build->system == core::CustomBuildSystem::Cargo;
+    std::vector<core::VendoredCrate> crates;
+    const runner::ReleaseInspector inspect = [&](const std::filesystem::path &file)
     {
+        // A Cargo release must give its crates, or its offline build cannot run: that ends
+        // the download as a failure. Other releases are locked even when they cannot be read.
+        if (cargo)
+        {
+            inspection = runner::inspect_source_archive(file);
+            crates = cargo_release_crates(*inspection, recipe.id, version);
+            return;
+        }
         if (!runner::is_archive_filename(file.filename().string()))
             return;
         try
@@ -215,6 +224,7 @@ void update_release(CustomUpdateRun &run, const core::CustomRecipe &recipe,
     };
     core::CustomRelease release = runner::download_custom_release(
         recipe, choice, run.fetch, custom_fetch_hooks(), run.source_cache_dir, inspect);
+    release.crates = std::move(crates);
     if (!inspection_error.empty())
         warn(run, recipe.id + ": " + version + " could not be read for its build files (" +
                       inspection_error + ")");

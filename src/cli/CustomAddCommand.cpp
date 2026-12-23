@@ -443,6 +443,11 @@ AddedRelease fetch_release(CustomAddRun &run, const std::string &requested,
         {
             added.inspection = runner::inspect_source_archive(file);
             build = choose_build(run, added.inspection, requested, choice.candidate.version);
+            // A Cargo build without its crates cannot run offline: refuse it before the
+            // release is copied anywhere.
+            if (build->system == core::CustomBuildSystem::Cargo)
+                static_cast<void>(
+                    cargo_release_crates(added.inspection, recipe.id, choice.candidate.version));
         });
     std::cout << "[CUSTOM] " << recipe.id << ": " << locked_release_detail(added.release) << "\n";
     if (!build)
@@ -457,6 +462,13 @@ AddedRelease fetch_release(CustomAddRun &run, const std::string &requested,
         (added.inspection.build.system == system ? " (" + added.inspection.build.evidence + ")"
                                                  : std::string(" (--build)"));
     std::cout << "[CUSTOM] " << recipe.id << ": build system " << added.build_text << "\n";
+    if (system == core::CustomBuildSystem::Cargo)
+    {
+        added.release.crates =
+            cargo_release_crates(added.inspection, recipe.id, added.release.version);
+        std::cout << "[CUSTOM] " << recipe.id << ": " << added.release.crates.size()
+                  << " crates from Cargo.lock, downloaded before the build\n";
+    }
     add_dependencies(run, added, context);
     added.release.dependencies = declared_dependency_keys(added.inspection.dependencies);
     std::cout << "[CUSTOM] " << recipe.id << ": " << dependency_summary(added.dependencies) << "\n";

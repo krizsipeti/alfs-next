@@ -1,5 +1,6 @@
 #include "alfs/core/CustomLock.hpp"
 
+#include "alfs/core/CargoVendor.hpp"
 #include "alfs/core/FirmwareSettings.hpp"
 #include "alfs/core/SafeFile.hpp"
 #include "alfs/core/UpstreamVersion.hpp"
@@ -87,6 +88,22 @@ CustomRelease read_release(const std::string &id, const toml::table &table,
             release.dependencies.push_back(*key);
         }
     }
+    if (const toml::array *crates = table["crates"].as_array())
+    {
+        for (const toml::node &crate : *crates)
+        {
+            const std::optional<VendoredCrate> parsed =
+                parse_vendored_crate_key(crate.value_or(std::string()));
+            if (!parsed)
+            {
+                std::string message = "Invalid crate of '" + id + "' in ";
+                message += path.string();
+                message += "; run alfs-builder custom-update " + id + " again";
+                throw std::runtime_error(message);
+            }
+            release.crates.push_back(*parsed);
+        }
+    }
     const std::int64_t size = table["size"].value_or(std::int64_t{0});
     release.size = size > 0 ? static_cast<std::uintmax_t>(size) : 0;
     if (!is_valid_upstream_version(release.version) || !is_download_url(release.url) ||
@@ -160,6 +177,13 @@ std::string format_custom_lock(const CustomLock &lock, std::string_view custom_f
         line("resolved_at", release.resolved_at, true);
         if (!release.dependencies.empty())
             text += "dependencies = " + detail::toml_string_array(release.dependencies) + "\n";
+        if (!release.crates.empty())
+        {
+            text += "crates = [\n";
+            for (const VendoredCrate &crate : release.crates)
+                text += "  " + detail::toml_quote(vendored_crate_key(crate)) + ",\n";
+            text += "]\n";
+        }
     }
     return text;
 }

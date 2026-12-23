@@ -136,8 +136,19 @@ void test_templates()
                 "install: make install\n",
             "perl template");
     require(alfs::core::custom_build_tool(CustomBuildSystem::CMake) == "cmake" &&
+                alfs::core::custom_build_tool(CustomBuildSystem::Cargo) == "rust" &&
                 alfs::core::custom_build_tool(CustomBuildSystem::Meson).empty(),
-            "only CMake needs a package beyond the base system");
+            "only CMake and Cargo need a package beyond the base system");
+    const alfs::core::CustomBuild cargo{.system = CustomBuildSystem::Cargo,
+                                        .configure_args = {"--features x"},
+                                        .pre_commands = {},
+                                        .post_commands = {}};
+    require(describe_steps(alfs::core::custom_build_steps(cargo)) ==
+                "build: cargo build --release --locked --offline --features x\n"
+                "test?: cargo test --release --locked --offline --features x\n"
+                "install: cargo install --path . --root /usr --locked --offline --no-track "
+                "--target-dir target --features x\n",
+            "the cargo template: " + describe_steps(alfs::core::custom_build_steps(cargo)));
 }
 
 /// @brief Checks the names of the build systems.
@@ -149,10 +160,10 @@ void test_build_system_names()
                     alfs::core::custom_build_system_name(system)) == system,
                 "name of " + std::string(alfs::core::custom_build_system_name(system)));
     require(!alfs::core::parse_custom_build_system("Meson") &&
-                !alfs::core::parse_custom_build_system("cargo"),
+                !alfs::core::parse_custom_build_system("cargo-c"),
             "unknown names");
     require(alfs::core::custom_build_system_choices() ==
-                "'meson', 'cmake', 'autotools', 'autoreconf', 'make', 'python', or 'perl'",
+                "'meson', 'cmake', 'autotools', 'autoreconf', 'make', 'python', 'perl', or 'cargo'",
             "choices: " + alfs::core::custom_build_system_choices());
 }
 
@@ -252,10 +263,20 @@ void test_guess_notes()
 {
     const alfs::core::BuildSystemGuess meson =
         guess({{"meson.build", ""}, {"CMakeLists.txt", ""}, {"Cargo.toml", ""}, {"Makefile", ""}});
-    require(meson.system == CustomBuildSystem::Meson && meson.notes.size() == 2 &&
+    require(meson.system == CustomBuildSystem::Meson && meson.notes.size() == 3 &&
                 meson.notes[0] == "also has CMakeLists.txt (build = \"cmake\")" &&
-                meson.notes[1].starts_with("Cargo.toml: Rust crates are downloaded while building"),
+                meson.notes[1] == "also has Cargo.toml (build = \"cargo\")" &&
+                meson.notes[2].starts_with("Cargo.toml: Rust crates are downloaded while building"),
             "meson beside CMake and Cargo; a wrapper Makefile is no note");
+    const alfs::core::BuildSystemGuess cargo =
+        guess({{"Cargo.toml", ""}, {"Cargo.lock", ""}, {"Makefile", ""}});
+    require(cargo.system == CustomBuildSystem::Cargo && cargo.evidence == "Cargo.toml" &&
+                cargo.notes.empty(),
+            "a Rust project with its Cargo.lock");
+    const alfs::core::BuildSystemGuess unlocked = guess({{"Cargo.toml", ""}});
+    require(unlocked.system == CustomBuildSystem::Cargo && unlocked.notes.size() == 1 &&
+                unlocked.notes.front().starts_with("Cargo.toml without Cargo.lock"),
+            "a Rust project without Cargo.lock");
     const alfs::core::BuildSystemGuess autotools =
         guess({{"configure", ""}, {"configure.ac", ""}, {"configure.in", ""}});
     require(autotools.notes.empty(), "configure.ac belongs to configure");
@@ -298,7 +319,7 @@ post_commands = ["ldconfig"]
     const std::vector<std::pair<std::string, std::string>> errors = {
         {"build = \"meson\"\ncommands = [\"make\"]\n", "either 'commands' or 'build'"},
         {"", "needs 'commands' or 'build'"},
-        {"build = \"cargo\"\n", "'build' must be 'meson', 'cmake'"},
+        {"build = \"zig\"\n", "'build' must be 'meson', 'cmake'"},
         {"commands = [\"make\"]\nconfigure_args = [\"x\"]\n", "'configure_args' needs 'build'"},
         {"build = \"make\"\ncontext = \"host_cross_user\"\n", "chroot context"},
         {"commands = [\"make\"]\npre_command = [\"x\"]\n", "unknown key 'pre_command'"},

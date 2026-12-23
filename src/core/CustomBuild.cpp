@@ -16,7 +16,7 @@ namespace alfs::core
 namespace
 {
 /// @brief Every build system with its recipe name, in the order messages list them.
-constexpr std::array<std::pair<CustomBuildSystem, std::string_view>, 7> kBuildSystemNames = {{
+constexpr std::array<std::pair<CustomBuildSystem, std::string_view>, 8> kBuildSystemNames = {{
     {CustomBuildSystem::Meson, "meson"},
     {CustomBuildSystem::CMake, "cmake"},
     {CustomBuildSystem::Autotools, "autotools"},
@@ -24,6 +24,7 @@ constexpr std::array<std::pair<CustomBuildSystem, std::string_view>, 7> kBuildSy
     {CustomBuildSystem::Make, "make"},
     {CustomBuildSystem::Python, "python"},
     {CustomBuildSystem::Perl, "perl"},
+    {CustomBuildSystem::Cargo, "cargo"},
 }};
 
 /// @brief Ninja commands that build, test, and install the `build` directory.
@@ -107,6 +108,14 @@ TemplateCommands template_commands(const CustomBuild &build)
                 .build = "make",
                 .test = "make test",
                 .install = "make install"};
+    case CustomBuildSystem::Cargo:
+        // The crates come from the vendor step the loader adds (core::cargo_vendor_step()).
+        return {.configure = {},
+                .build = "cargo build --release --locked --offline" + args,
+                .test = "cargo test --release --locked --offline" + args,
+                .install = "cargo install --path . --root /usr --locked --offline --no-track "
+                           "--target-dir target" +
+                           args};
     }
     return {};
 }
@@ -187,7 +196,9 @@ std::vector<BuildStep> custom_build_steps(const CustomBuild &build)
 
 std::string_view custom_build_tool(CustomBuildSystem system)
 {
-    return system == CustomBuildSystem::CMake ? "cmake" : "";
+    if (system == CustomBuildSystem::CMake)
+        return "cmake";
+    return system == CustomBuildSystem::Cargo ? "rust" : "";
 }
 
 } // namespace alfs::core

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alfs/core/CargoVendor.hpp"
 #include "alfs/core/SourceArtifact.hpp"
 
 #include <cstdint>
@@ -42,6 +43,9 @@ struct CustomRelease
     ///        the release was not read or declares none. `custom-update` compares them with
     ///        the next release's.
     std::vector<std::string> dependencies;
+    /// @brief The crates.io crates of a `build = "cargo"` release, from its `Cargo.lock`
+    ///        (core::parse_cargo_lock()); downloaded and vendored before its offline build.
+    std::vector<VendoredCrate> crates;
 
     /// @brief Compares every field.
     /// @param other Release to compare with.

@@ -250,6 +250,7 @@ add_library(alfs_core STATIC
     src/core/CustomRecipe.cpp
     src/core/CustomLock.cpp
     src/core/CustomBuild.cpp
+    src/core/CargoVendor.cpp
     src/core/BuildSystemGuess.cpp
     src/core/DependencyScan.cpp
     src/core/DependencyScanReaders.cpp

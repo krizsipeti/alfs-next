@@ -329,6 +329,54 @@ void test_custom_update_new_dependencies()
             "the lock records the new release's dependencies");
 }
 
+/// @brief Checks `custom-add` on a Rust project: the crates of its Cargo.lock are locked,
+///        and a project without Cargo.lock is refused.
+/// @throws std::runtime_error If the crates are not locked or the refusal writes files.
+void test_custom_add_cargo()
+{
+    const alfs::test::TempDir dir("alfs-custom-add-cargo");
+    const std::string digest(64, 'a');
+    const std::string cargo_lock = "version = 4\n[[package]]\nname = \"hello\"\n"
+                                   "version = \"1.0.0\"\n[[package]]\nname = \"memchr\"\n"
+                                   "version = \"2.7.4\"\n"
+                                   "source = \"registry+https://github.com/rust-lang/"
+                                   "crates.io-index\"\nchecksum = \"" +
+                                   digest + "\"\n";
+    const std::string locked =
+        archive_bytes(dir.path(), {{"hello-1.0/Cargo.toml", "[package]\nname = \"hello\"\n"},
+                                   {"hello-1.0/Cargo.lock", cargo_lock}});
+    const std::string unlocked =
+        archive_bytes(dir.path(), {{"hello-1.0/Cargo.toml", "[package]\nname = \"hello\"\n"}});
+    std::vector<alfs::test::ScriptedResponse> responses = release_responses(unlocked);
+    for (alfs::test::ScriptedResponse &response : release_responses(locked))
+        responses.push_back(std::move(response));
+    alfs::test::ScriptedHttpServer server(std::move(responses));
+    const std::string url = server.url("/hello/");
+    const alfs::core::SubprocessResult refused =
+        run_builder(dir.path(), {"custom-add", url, "--file", "custom.toml"});
+    require(refused.exit_code != 0 &&
+                refused.output.find("Cannot vendor the crates of hello 1.0: the release has no "
+                                    "Cargo.lock") != std::string::npos &&
+                !fs::exists(dir.path() / "custom.toml"),
+            "a Rust project without Cargo.lock is refused: " + refused.output);
+    const alfs::core::SubprocessResult add =
+        run_builder(dir.path(), {"custom-add", url, "--file", "custom.toml"});
+    server.join_and_rethrow();
+    require(add.exit_code == 0 &&
+                add.output.find("hello: 1 crates from Cargo.lock") != std::string::npos,
+            "custom-add locks the crates: " + add.output);
+    const alfs::core::CustomRecipe recipe =
+        alfs::core::read_custom_recipes(dir.path() / "custom.toml").front();
+    require(recipe.build && recipe.build->system == alfs::core::CustomBuildSystem::Cargo &&
+                recipe.required == std::vector<std::string>{"rust"},
+            "a cargo recipe needing rust");
+    const alfs::core::CustomLock lock = alfs::core::read_custom_lock(dir.path() / "custom.lock");
+    require(lock.at("hello").crates ==
+                std::vector<alfs::core::VendoredCrate>{
+                    {.name = "memchr", .version = "2.7.4", .sha256 = digest}},
+            "the lock records the crate");
+}
+
 /// @brief Checks a release without a known build system, with and without `--build`.
 /// @throws std::runtime_error If the guess is not refused or the choice is not written.
 void test_custom_add_build_choice()
@@ -381,6 +429,7 @@ int main(int argc, char **argv)
     cases.run("custom_add_dry_run", test_custom_add_dry_run);
     cases.run("custom_add_build_choice", test_custom_add_build_choice);
     cases.run("custom_add_dependencies", test_custom_add_dependencies);
+    cases.run("custom_add_cargo", test_custom_add_cargo);
     cases.run("custom_update_new_dependencies", test_custom_update_new_dependencies);
     return cases.finish();
 }

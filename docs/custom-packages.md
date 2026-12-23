@@ -81,6 +81,7 @@ source = { type = "github", repo = "qbittorrent/qBittorrent" }
 | `make` | none (`configure_args` go to both `make` calls, such as `PREFIX=/usr`) | `make` | none | `make install` |
 | `python` | none (`configure_args` go to `pip3 wheel`) | `pip3 wheel -w dist --no-build-isolation --no-deps --no-cache-dir "$PWD"` | none | `pip3 install --no-index --find-links=dist --no-user dist/*.whl` |
 | `perl` | `perl Makefile.PL` | `make` | `make test` | `make install` |
+| `cargo` | the locked crates unpacked into `vendor` (see "Rust crates") | `cargo build --release --locked --offline` | `cargo test --release --locked --offline` | `cargo install --path . --root /usr --locked --offline --no-track --target-dir target` |
 
 - `configure_args`, `pre_commands`, and `post_commands` are shell text,
   inserted as written; they need `build`.
@@ -92,7 +93,28 @@ source = { type = "github", repo = "qbittorrent/qBittorrent" }
 - A template needs a chroot context (`chroot_root`, the default, or
   `chroot_unprivileged`): it installs into the target's `/usr`.
 - Meson, Ninja, Autotools, pip, and Perl come with the base system; a `cmake`
-  recipe needs the `cmake` package (`custom-add` adds it to `required`).
+  recipe needs the `cmake` package and a `cargo` recipe the `rust` package
+  (`custom-add` adds them to `required`). For `cargo`, `configure_args` go to
+  all three `cargo` commands (such as `--features x`).
+
+### Rust crates
+
+A Cargo build downloads its crates from crates.io, which the offline build
+sandbox refuses. A `cargo` recipe therefore needs a release with a
+`Cargo.lock`: `custom-add` and `custom-update` read it from the archive (never
+extracting or running anything) and record every crates.io crate with its
+SHA-256 in the lock (`crates = ["serde@1.0.219:<sha256>", ...]`). `plan` makes
+each crate an artifact of the package
+(`https://static.crates.io/crates/<name>/<name>-<version>.crate`), so
+`prefetch` and `build` download and verify the crates like any source, before
+the package enters the sandbox. The package's first step unpacks them into
+`vendor/<name>-<version>` with the `.cargo-checksum.json` Cargo checks, and
+appends to `.cargo/config.toml` the source replacement of crates.io by that
+directory; `--locked --offline` then builds without the network.
+
+A release without `Cargo.lock` (a library crate usually has none), or with a
+crate from a Git repository or another registry, is refused: its crates cannot
+be pinned by a checksum. Such a package needs its own commands.
 
 ## Upstream sources
 
@@ -169,15 +191,17 @@ to tell its build system. The first match wins:
 4. `CMakeLists.txt`: `cmake`;
 5. `configure.ac` or `configure.in`: `autoreconf` (a Git tag archive);
 6. `setup.py`: `python`;
-7. `Makefile.PL`: `perl`;
-8. `GNUmakefile`, `makefile`, or `Makefile`: `make`, with `PREFIX=/usr` or
+7. `Cargo.toml`: `cargo` (with its `Cargo.lock`, see "Rust crates");
+8. `Makefile.PL`: `perl`;
+9. `GNUmakefile`, `makefile`, or `Makefile`: `make`, with `PREFIX=/usr` or
    `prefix=/usr` as the Makefile spells its prefix variable.
 
 `--build` overrides the guess (with a note when the release looks different).
 When nothing fits, `custom-add` names the files it found and asks for
 `--build`. Notes name other build systems the archive has files of, and
-`Cargo.toml`, `go.mod`, or `package.json`, whose dependencies would be
-downloaded while building, which the offline sandbox refuses.
+`go.mod` or `package.json` (and `Cargo.toml` beside another build system),
+whose dependencies would be downloaded while building, which the offline
+sandbox refuses.
 
 The recipe is appended to the custom packages file (created when missing; a
 link is followed, so its target gets the recipe), with a comment saying where
@@ -320,7 +344,10 @@ transports, and is stopped after a minute. GitHub answers 60 API requests an
 hour without a token; alfs-next sends none, so a long list of `github` sources
 may need a second run an hour later (`git` sources do not use the API).
 
-## Planned
+## Not yet supported
 
-The next step fetches the dependencies of network-bound builds (Cargo, Go,
-npm) ahead of the offline build.
+Go modules and npm packages are not downloaded ahead of the build: `go.sum`
+pins modules by a hash of their file tree rather than of a downloadable file,
+and `package-lock.json` by SHA-512 integrity values, so both need their own
+verification first. A Go or npm project needs its own commands, with its
+dependencies vendored into the release.

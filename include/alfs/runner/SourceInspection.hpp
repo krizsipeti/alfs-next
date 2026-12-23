@@ -1,10 +1,12 @@
 #pragma once
 
 #include "alfs/core/BuildSystemGuess.hpp"
+#include "alfs/core/CargoVendor.hpp"
 #include "alfs/core/DependencyScan.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,12 @@ struct SourceInspection
     /// @brief The dependencies those files declare, merged
     ///        (core::merge_declared_dependencies()).
     std::vector<core::DeclaredDependency> dependencies;
+    /// @brief The crates.io crates of the top-level `Cargo.lock` (core::parse_cargo_lock());
+    ///        no value when the tree has none or it could not be read (#crates_error).
+    std::optional<std::vector<core::VendoredCrate>> crates;
+    /// @brief Why the top-level `Cargo.lock` gives no crates: missing, too large, or refused
+    ///        by core::parse_cargo_lock(); empty when #crates has a value.
+    std::string crates_error;
 };
 
 /// @brief Reads the top of a source archive, guesses its build system, and reads the
@@ -37,8 +45,8 @@ struct SourceInspection
 /// @details The archive is only read, never extracted: the member list gives the
 /// top-level files, and the few files the guess needs (`pyproject.toml`, the Makefile)
 /// and the dependency files (core::is_dependency_file()) are read when they are regular
-/// files of at most kInspectedFileLimit bytes. The archive comes from an upstream, so
-/// nothing in it is run.
+/// files of at most kInspectedFileLimit bytes, and so is a top-level `Cargo.lock`. The
+/// archive comes from an upstream, so nothing in it is run.
 ///
 /// @param archive Source archive, such as a downloaded release.
 /// @return What the archive tells.

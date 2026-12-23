@@ -10,6 +10,7 @@
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/runner/BuildControl.hpp"
 #include "alfs/runner/SourceFetch.hpp"
+#include "alfs/runner/SourceInspection.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -174,6 +175,17 @@ declared_dependency_keys(const std::vector<core::DeclaredDependency> &declared)
     const auto [first, last] = std::ranges::unique(keys);
     keys.erase(first, last);
     return keys;
+}
+
+const std::vector<core::VendoredCrate> &
+cargo_release_crates(const runner::SourceInspection &inspection, const std::string &id,
+                     const std::string &version)
+{
+    if (!inspection.crates)
+        throw std::runtime_error("Cannot vendor the crates of " + id + " " + version + ": " +
+                                 inspection.crates_error +
+                                 "; the offline build would need the network");
+    return *inspection.crates;
 }
 
 } // namespace alfs::cli
