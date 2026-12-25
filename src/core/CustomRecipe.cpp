@@ -143,9 +143,9 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::st
                     throw std::runtime_error(label + ": the artifact checksum algorithm '" +
                                              art.hash_algo + "' is not sha256 or md5");
                 if (!is_hex_digest(art.checksum, digits))
-                    throw std::runtime_error(label + ": the artifact's " + algo +
-                                             " checksum must be " + std::to_string(digits) +
-                                             " hexadecimal characters");
+                    throw std::runtime_error(std::format(
+                        "{}: the artifact's {} checksum must be {} hexadecimal characters", label,
+                        algo, digits));
             }
             artifacts.push_back(std::move(art));
         }
