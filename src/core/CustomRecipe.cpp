@@ -3,11 +3,13 @@
 #include "alfs/core/CustomBuild.hpp"
 #include "alfs/core/CustomSource.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/UpstreamVersion.hpp"
 
 #include <toml++/toml.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -67,11 +69,39 @@ std::vector<std::string> read_string_array(const toml::table &tbl, std::string_v
     return out;
 }
 
+/// @brief Lowers ASCII letters.
+/// @param text Text.
+/// @return The text with `A`-`Z` lowered.
+/// @throws std::bad_alloc If memory runs out.
+std::string ascii_lower(std::string_view text)
+{
+    std::string lowered(text);
+    std::ranges::transform(
+        lowered, lowered.begin(), [](unsigned char ch)
+        { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; });
+    return lowered;
+}
+
+/// @brief Tells whether a text is a hexadecimal digest of the given length.
+/// @param text Digest as written.
+/// @param length Expected number of hexadecimal characters.
+/// @return True for exactly @p length hexadecimal characters.
+/// @throws None.
+bool is_hex_digest(std::string_view text, std::size_t length)
+{
+    return text.size() == length &&
+           std::ranges::all_of(text, [](char ch)
+                               { return std::isxdigit(static_cast<unsigned char>(ch)) != 0; });
+}
+
 /// @brief Reads the `artifacts` tables of a recipe; other elements are skipped.
 /// @param tbl The package's `[[package]]` table.
+/// @param label Recipe label for messages.
 /// @return The artifacts in order.
+/// @throws std::runtime_error If an artifact has no file name for the sources directory, a
+///         URL the executor cannot download, or a checksum that does not fit its algorithm.
 /// @throws std::bad_alloc If the artifact list cannot grow.
-std::vector<SourceArtifact> read_artifacts(const toml::table &tbl)
+std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::string &label)
 {
     std::vector<SourceArtifact> artifacts;
     if (const toml::array *arts = tbl["artifacts"].as_array())
@@ -87,6 +117,36 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl)
             art.hash_algo = (*art_tbl)["hash_algo"].value_or(std::string{});
             art.checksum = (*art_tbl)["checksum"].value_or(std::string{});
             art.is_patch = (*art_tbl)["is_patch"].value_or(false);
+            // The executor refuses all of this at build time; say so when the file is read.
+            if (art.filename.empty() || art.filename == "." ||
+                art.filename.find('/') != std::string::npos ||
+                art.filename.find('\\') != std::string::npos ||
+                art.filename.find("..") != std::string::npos ||
+                is_bare_archive_suffix(art.filename))
+                throw std::runtime_error(label + ": the artifact filename '" + art.filename +
+                                         "' cannot name a file in the sources directory");
+            if (!art.url.empty() && !art.url.starts_with("https://") &&
+                !art.url.starts_with("http://") && !art.url.starts_with("ftp://"))
+                throw std::runtime_error(label + ": the artifact URL '" + art.url +
+                                         "' is not an http://, https://, or ftp:// address");
+            if (art.checksum.empty())
+            {
+                if (!art.hash_algo.empty())
+                    throw std::runtime_error(label + ": the artifact names a 'hash_algo' "
+                                                     "without a checksum");
+            }
+            else
+            {
+                const std::string algo = ascii_lower(art.hash_algo);
+                const std::size_t digits = algo == "sha256" ? 64 : algo == "md5" ? 32 : 0;
+                if (digits == 0)
+                    throw std::runtime_error(label + ": the artifact checksum algorithm '" +
+                                             art.hash_algo + "' is not sha256 or md5");
+                if (!is_hex_digest(art.checksum, digits))
+                    throw std::runtime_error(std::format(
+                        "{}: the artifact's {} checksum must be {} hexadecimal characters", label,
+                        algo, digits));
+            }
             artifacts.push_back(std::move(art));
         }
     }
@@ -322,7 +382,7 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
     recipe.runtime = read_string_array(*tbl, "runtime");
     recipe.estimated_sbu = (*tbl)["estimated_sbu"].value_or(0.0);
     recipe.estimated_disk_mb = (*tbl)["estimated_disk_mb"].value_or(0.0);
-    recipe.artifacts = read_artifacts(*tbl);
+    recipe.artifacts = read_artifacts(*tbl, label);
     if (const toml::node *source = tbl->get("source"))
         recipe.source = read_source(*source, recipe, label);
     return recipe;
@@ -332,7 +392,8 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
 /// @param root The file's root table.
 /// @param path Custom packages file, for messages.
 /// @return The recipes in file order.
-/// @throws std::runtime_error If an entry is invalid or a tracked package appears twice.
+/// @throws std::runtime_error If an entry is invalid or a package ID appears twice (the
+///         second recipe would otherwise silently replace the first in the plan).
 std::vector<CustomRecipe> recipes_from(const toml::table &root, const std::filesystem::path &path)
 {
     std::vector<CustomRecipe> recipes;
@@ -344,7 +405,7 @@ std::vector<CustomRecipe> recipes_from(const toml::table &root, const std::files
         CustomRecipe recipe = read_recipe(item, path);
         const bool repeated = std::ranges::any_of(recipes, [&](const CustomRecipe &known)
                                                   { return known.id == recipe.id; });
-        if (repeated && recipe.source)
+        if (repeated)
             throw std::runtime_error("Custom package '" + recipe.id + "' appears twice in " +
                                      path.string());
         recipes.push_back(std::move(recipe));

@@ -112,6 +112,16 @@ version_from_filename(std::string_view filename, const std::vector<std::string> 
 /// @throws None.
 [[nodiscard]] int source_archive_rank(std::string_view suffix);
 
+/// @brief Tells whether a name is nothing but an archive suffix, case ignored.
+///
+/// @details Such a name (`.tar.xz`) is an ending, not a file name for the sources
+/// directory; `source_archive_suffix()` cannot see it, because it requires a stem.
+///
+/// @param filename Candidate file name.
+/// @return True for exactly one of the archive suffixes.
+/// @throws None.
+[[nodiscard]] bool is_bare_archive_suffix(std::string_view filename);
+
 /// @brief Reads the version out of a tag or file name with a user's pattern.
 ///
 /// @details The pattern (ECMAScript syntax) must match the whole @p text; its first

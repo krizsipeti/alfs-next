@@ -135,6 +135,7 @@ void record_plan_inputs(const core::DistroConfig &config,
 {
     plan.book_revisions = parser::BookFetcher::current_revisions(config);
     plan.config_hash = core::plan_config_hash(config);
+    plan.custom_hash = core::plan_custom_hash(config);
     plan.rules_hash = core::plan_rules_hash(rule_files);
     plan.rule_files.clear();
     for (const std::filesystem::path &file : rule_files)

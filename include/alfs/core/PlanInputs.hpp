@@ -25,6 +25,18 @@ namespace alfs::core
 /// @throws std::runtime_error If the configuration cannot be serialized.
 [[nodiscard]] std::string plan_config_hash(const DistroConfig &config);
 
+/// @brief Hashes the custom packages file and its lock alone.
+///
+/// @details SHA-256 of the same custom part `plan_config_hash()` appends, so the
+/// plan freshness check can tell a change in the custom packages from one in
+/// `distro.toml` (core::BuildPlan::custom_hash).
+///
+/// @param config Configuration whose `[books].custom_file` is hashed.
+/// @return Lowercase hexadecimal SHA-256 digest; the digest of empty text without
+///         a custom file.
+/// @throws std::runtime_error If OpenSSL cannot calculate the digest.
+[[nodiscard]] std::string plan_custom_hash(const DistroConfig &config);
+
 /// @brief Finds a rules file: as given, else among the rules shipped with alfs-next.
 ///
 /// @details A relative path missing under the working directory (the menu runs

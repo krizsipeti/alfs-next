@@ -8,10 +8,12 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <system_error>
 #include <thread>
 
@@ -226,6 +228,13 @@ Attempt perform_attempt(CURL *curl, const std::string &url,
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &options);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, error_buffer.data());
+    // The GitHub REST API takes a bearer token (GITHUB_TOKEN) to raise its rate
+    // limit; no other request carries it (github_authorization()).
+    const std::string authorization = github_authorization(url);
+    const std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> request_headers(
+        authorization.empty() ? nullptr : curl_slist_append(nullptr, authorization.c_str()),
+        &curl_slist_free_all);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, request_headers.get());
 
     Attempt attempt;
     attempt.code = curl_easy_perform(curl);
@@ -240,6 +249,7 @@ Attempt perform_attempt(CURL *curl, const std::string &url,
     const char *content_type = nullptr;
     curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &content_type);
     output.close();
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
 
     if (attempt.code == CURLE_OK && output)
         reject_unusable_body(destination, options, content_type == nullptr ? "" : content_type,
@@ -277,6 +287,20 @@ bool is_downloadable_url(std::string_view url, bool allow_file)
                            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return scheme.starts_with("http://") || scheme.starts_with("https://") ||
            scheme.starts_with("ftp://") || (allow_file && scheme.starts_with("file://"));
+}
+
+std::string github_authorization(const std::string &url)
+{
+    // Only the API host, so a token never reaches another server alfs-next downloads from.
+    if (!url.starts_with("https://api.github.com/"))
+        return {};
+    for (const char *name : {"GITHUB_TOKEN", "GH_TOKEN"})
+    {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
+        if (const char *token = std::getenv(name); token != nullptr && *token != '\0')
+            return "Authorization: Bearer " + std::string(token);
+    }
+    return {};
 }
 
 HttpDownloadResult http_download(const std::string &url, const std::filesystem::path &destination,

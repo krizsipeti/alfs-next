@@ -56,8 +56,9 @@ as `rows 14-26 of 47`); `Tab` switches between the summary and the
 output. The command list marks the saved plan (the `--out` directory) as
 `fresh`, `stale`, `unknown` (an older plan without input hashes), `missing`, or
 `unreadable`, and the `plan` form lists why it is stale (`distro.toml changed`,
-`rule files changed`, a book that moved to another commit, was fetched after
-the plan, or is gone) with the plan's totals.
+`distro.toml or the custom packages changed`, `rule files changed`, a book
+that moved to another commit, was fetched after the plan, or is gone) with the
+plan's totals.
 
 ## Workflow view
 

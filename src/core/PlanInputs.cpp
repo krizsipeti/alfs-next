@@ -194,7 +194,30 @@ std::vector<std::filesystem::path> rules_candidates(const std::string &path)
 #endif
     return candidates;
 }
+
+/// @brief The custom part of the plan configuration hash: the recipes and their lock.
+/// @param config Configuration whose `[books].custom_file` is hashed.
+/// @return The text hashed for the custom packages; empty without a custom file.
+/// @throws None.
+std::string custom_input_text(const DistroConfig &config)
+{
+    if (config.custom_file.empty())
+        return {};
+    std::string text = "\n# custom_file\n" + read_file(config.custom_file);
+    // A new release from `custom-update` changes the plan without a change of the recipes.
+    // Without a lock the text stays as before, so existing plans keep their hash.
+    const std::filesystem::path lock = custom_lock_path(config.custom_file);
+    std::error_code missing;
+    if (std::filesystem::is_regular_file(lock, missing))
+        text += "\n# custom_lock\n" + read_file(lock);
+    return text;
+}
 } // namespace
+
+std::string plan_custom_hash(const DistroConfig &config)
+{
+    return sha256_hex(custom_input_text(config));
+}
 
 std::string plan_config_hash(const DistroConfig &config)
 {
@@ -218,16 +241,7 @@ std::string plan_config_hash(const DistroConfig &config)
         user = std::move(kept);
     }
     std::string text = relevant.to_toml();
-    if (!config.custom_file.empty())
-    {
-        text += "\n# custom_file\n" + read_file(config.custom_file);
-        // A new release from `custom-update` changes the plan without a change of the recipes.
-        // Without a lock the text stays as before, so existing plans keep their hash.
-        const std::filesystem::path lock = custom_lock_path(config.custom_file);
-        std::error_code missing;
-        if (std::filesystem::is_regular_file(lock, missing))
-            text += "\n# custom_lock\n" + read_file(lock);
-    }
+    text += custom_input_text(config);
     for (const std::string &overlay : config.blfs_overlay)
         text += overlay_text(overlay);
     if (config.kernel_version != "book")
@@ -308,7 +322,12 @@ PlanFreshness check_plan_freshness(const std::filesystem::path &plan_dir,
         }
         if (plan.config_hash != plan_config_hash(config))
         {
-            freshness.reasons.emplace_back("distro.toml changed");
+            // A plan that recorded the custom hash names a change only in the custom
+            // packages file or its lock as such; older plans hashed it into config_hash.
+            if (!plan.custom_hash.empty() && plan.custom_hash != plan_custom_hash(config))
+                freshness.reasons.emplace_back("distro.toml or the custom packages changed");
+            else
+                freshness.reasons.emplace_back("distro.toml changed");
         }
         const std::vector<std::filesystem::path> rule_files(plan.rule_files.begin(),
                                                             plan.rule_files.end());

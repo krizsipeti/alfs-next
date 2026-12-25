@@ -348,6 +348,12 @@ int source_archive_rank(std::string_view suffix)
     return static_cast<int>(kArchiveSuffixes.size()) + 1;
 }
 
+bool is_bare_archive_suffix(std::string_view filename)
+{
+    return !filename.empty() &&
+           source_archive_rank(filename) < static_cast<int>(kArchiveSuffixes.size());
+}
+
 std::optional<std::string> version_from_pattern(std::string_view text, std::string_view pattern)
 {
     const std::regex expression{std::string(pattern), std::regex::ECMAScript};

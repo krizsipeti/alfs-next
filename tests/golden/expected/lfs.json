@@ -68,6 +68,7 @@
       ]
     ],
     "config_hash": "<varies>",
+    "custom_hash": "<varies>",
     "distro_name": "golden-lfs",
     "execution_order": [
       "lfs:ch-tools-binutils-pass1",

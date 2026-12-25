@@ -81,6 +81,18 @@ struct HttpDownloadResult
 /// @throws None.
 [[nodiscard]] bool is_downloadable_url(std::string_view url, bool allow_file = false);
 
+/// @brief The Authorization header a request to GitHub's REST API carries.
+///
+/// @details `GITHUB_TOKEN` (or `GH_TOKEN`, as GitHub Actions names it) raises the
+/// API's limit of 60 unauthenticated requests per hour. The header is only ever
+/// built for `https://api.github.com/` URLs; no other download of alfs-next
+/// carries the token.
+///
+/// @param url URL about to be requested.
+/// @return `Authorization: Bearer <token>`, or empty without a token or for another URL.
+/// @throws None.
+[[nodiscard]] std::string github_authorization(const std::string &url);
+
 /// @brief Downloads an http(s) or ftp URL into a file with libcurl.
 ///
 /// @details The one libcurl transfer of alfs-next (sources, `prefetch`, kernel
