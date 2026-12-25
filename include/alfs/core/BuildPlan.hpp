@@ -33,6 +33,9 @@ struct BuildPlan
     std::vector<std::string> warnings;
     /// @brief `plan_config_hash` of the configuration the plan was made from; empty in old plans.
     std::string config_hash;
+    /// @brief Hash of the custom packages file and its lock alone (core::plan_custom_hash());
+    ///        empty in old plans, which hashed it into `config_hash`.
+    std::string custom_hash;
     /// @brief `plan_rules_hash` of `rule_files`; empty in old plans.
     std::string rules_hash;
     /// @brief Rule files the plan was resolved with, as given to `plan`.
@@ -56,7 +59,8 @@ struct BuildPlan
                                                 host_requirements_script, bootstrap_layout_commands,
                                                 host_cross_env_script, chroot_setup_commands,
                                                 system, book_revisions, execution_order, nodes,
-                                                warnings, config_hash, rules_hash, rule_files)
+                                                warnings, config_hash, custom_hash, rules_hash,
+                                                rule_files)
 };
 
 /// @brief Saves a directory-based build plan as a manifest and numbered node files.

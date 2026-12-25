@@ -144,6 +144,33 @@ void test_freshness()
     require(freshness.reasons.back() == "lfs book checkout is gone",
             "a book checkout that is gone is a stale reason");
 
+    // The custom packages file and its lock are named when only they changed.
+    const std::filesystem::path custom_plan_dir = directory / "custom-plan";
+    const std::filesystem::path custom_file = directory / "custom.toml";
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    alfs::core::DistroConfig custom_config;
+    custom_config.custom_file = custom_file.string();
+    alfs::core::BuildPlan custom_plan;
+    custom_plan.book_revisions = books;
+    custom_plan.config_hash = alfs::core::plan_config_hash(custom_config);
+    custom_plan.custom_hash = alfs::core::plan_custom_hash(custom_config);
+    custom_plan.rule_files = {rules.string()};
+    custom_plan.rules_hash = alfs::core::plan_rules_hash({rules});
+    alfs::core::save_build_plan(custom_plan, custom_plan_dir);
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.state == PlanState::Fresh && freshness.reasons.empty(),
+            "a plan over a custom packages file is fresh");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 1 &&
+                freshness.reasons[0] == "distro.toml or the custom packages changed",
+            "a changed custom packages file is named: " + freshness.reasons[0]);
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    custom_config.init_system = "sysvinit";
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "distro.toml changed",
+            "a changed distro.toml alone keeps the old reason");
+
     write_file(plan_dir / "manifest.json", "{ not json");
     freshness = alfs::core::check_plan_freshness(plan_dir, config, books);
     require(freshness.state == PlanState::Unreadable && !freshness.reasons.empty(),

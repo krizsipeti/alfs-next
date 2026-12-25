@@ -164,6 +164,10 @@ SourceArtifact crate_artifact(const VendoredCrate &crate)
 
 BuildStep cargo_vendor_step(const std::vector<VendoredCrate> &crates)
 {
+    // The checksum file lists no per-file digests (`"files":{}`), which Cargo
+    // accepts (rust-lang/cargo#11063): the crate archive itself was verified by
+    // its SHA-256 when it was fetched, and Cargo checks the same digest against
+    // the "package" field before building the unpacked files.
     std::string unpack = "mkdir -p vendor .cargo\n"
                          "while read -r crate sum; do\n"
                          "  mkdir -p \"vendor/$crate\" &&\n"

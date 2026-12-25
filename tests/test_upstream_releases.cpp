@@ -2,9 +2,11 @@
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/CustomSource.hpp"
 #include "alfs/core/Subprocess.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/SourceFiles.hpp"
 #include "alfs/runner/UpstreamReleases.hpp"
 
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -467,6 +469,34 @@ alfs::runner::SourceFetchOptions quick_fetch_options()
     return options;
 }
 
+/// @brief Checks the Authorization header the GitHub API requests carry.
+/// @throws std::runtime_error If a header is built for the wrong URL or token.
+void test_github_token()
+{
+    const std::string api = "https://api.github.com/repos/example/hello/releases?per_page=100";
+    unsetenv("GITHUB_TOKEN"); // NOLINT(concurrency-mt-unsafe)
+    unsetenv("GH_TOKEN");     // NOLINT(concurrency-mt-unsafe)
+    require(alfs::runner::github_authorization(api).empty(), "no token, no header");
+    setenv("GITHUB_TOKEN", "tok1", 1); // NOLINT(concurrency-mt-unsafe)
+    require(alfs::runner::github_authorization(api) == "Authorization: Bearer tok1",
+            "the token is the bearer of the API request");
+    require(alfs::runner::github_authorization("https://example.org/x.tar.gz").empty(),
+            "another host stays anonymous");
+    require(alfs::runner::github_authorization(
+                "https://github.com/example/hello/releases/download/v1/hello.tar.gz")
+                .empty(),
+            "the downloads stay anonymous");
+    require(alfs::runner::github_authorization("https://api.github.com.evil.test/x").empty(),
+            "another API host stays anonymous");
+    setenv("GITHUB_TOKEN", "", 1); // NOLINT(concurrency-mt-unsafe)
+    require(alfs::runner::github_authorization(api).empty(), "an empty token is none");
+    unsetenv("GITHUB_TOKEN");      // NOLINT(concurrency-mt-unsafe)
+    setenv("GH_TOKEN", "tok2", 1); // NOLINT(concurrency-mt-unsafe)
+    require(alfs::runner::github_authorization(api) == "Authorization: Bearer tok2",
+            "GH_TOKEN works too");
+    unsetenv("GH_TOKEN"); // NOLINT(concurrency-mt-unsafe)
+}
+
 /// @brief Checks the download of a picked release and its record.
 /// @throws std::runtime_error If the release is misrecorded.
 void test_download_release()
@@ -615,6 +645,7 @@ int main(int argc, char **argv)
     cases.run("html_candidates", test_html_candidates);
     cases.run("sourceforge_feed", test_sourceforge_feed);
     cases.run("upstream_requests", test_upstream_requests);
+    cases.run("github_token", test_github_token);
     cases.run("git_candidates", test_git_candidates);
     cases.run("nothing_fits", test_nothing_fits);
     cases.run("list_git_refs", test_list_git_refs);

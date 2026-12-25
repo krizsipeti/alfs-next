@@ -21,6 +21,24 @@ namespace alfs::core
 
 namespace
 {
+/// @brief Tells whether a character is an ASCII letter or digit.
+/// @param ch Character.
+/// @return True for `0`-`9`, `a`-`z`, and `A`-`Z`, whatever the locale says.
+/// @throws None.
+bool is_ascii_alnum(char ch)
+{
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+/// @brief Lowers an ASCII letter.
+/// @param ch Character.
+/// @return The letter in lower case, or @p ch unchanged.
+/// @throws None.
+char ascii_lower_char(char ch)
+{
+    return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
+}
+
 /// @brief A Git URL split into its host and path.
 struct UrlParts
 {
@@ -49,7 +67,7 @@ UrlParts split_http_url(std::string_view url)
     if (host.find_first_of("@:?#") != std::string_view::npos)
         return parts;
     for (const char ch : host)
-        parts.host.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        parts.host.push_back(ascii_lower_char(ch));
     std::string_view path =
         slash == std::string_view::npos ? std::string_view() : rest.substr(slash);
     while (!path.empty())
@@ -74,12 +92,9 @@ bool is_plain_component(std::string_view component)
 {
     if (component.empty() || component.front() == '.' || component.front() == '-')
         return false;
-    return std::ranges::all_of(component,
-                               [](char ch)
-                               {
-                                   return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
-                                          ch == '.' || ch == '_' || ch == '-';
-                               });
+    return std::ranges::all_of(
+        component,
+        [](char ch) { return is_ascii_alnum(ch) || ch == '.' || ch == '_' || ch == '-'; });
 }
 
 /// @brief Joins path components with `/`.
@@ -208,9 +223,8 @@ void check_release_source(const CustomSource &source, std::vector<std::string> &
             !std::ranges::all_of(source.path,
                                  [](char ch)
                                  {
-                                     return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
-                                            std::string_view("._+-/ ").find(ch) !=
-                                                std::string_view::npos;
+                                     return is_ascii_alnum(ch) || std::string_view("._+-/ ").find(
+                                                                      ch) != std::string_view::npos;
                                  }))
             problems.emplace_back("'path' must be a folder of the project's files");
         break;
@@ -278,7 +292,7 @@ CustomSourceGuess make_guess(CustomSource source, std::string_view name)
 {
     CustomSourceGuess guess{.source = std::move(source), .id = {}, .name = std::string(name)};
     for (const char ch : name)
-        guess.id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        guess.id.push_back(ascii_lower_char(ch));
     if (!is_valid_custom_package_id(guess.id))
         guess.id.clear();
     return guess;
