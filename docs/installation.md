@@ -12,7 +12,7 @@ and fails on any warning there; older compilers within the minimums build
 alfs-next but may warn. The other requirements are
 CMake 3.20 or newer, and the OpenSSL (libcrypto), libcurl, and libxcrypt
 (`crypt.h`, `libcrypt`; the menu hashes passwords with it) development files. FTXUI, pugixml, nlohmann/json, toml++, and CLI11 are bundled in
-`third_party/`, and so are libarchive 3.8.11, zlib 1.4, bzip2 1.0.8,
+`third_party/`, and so are libarchive 3.8.12, zlib 1.4, bzip2 1.0.8,
 xz/liblzma 5.8.5, and zstd 1.6.0: CMake builds them as static libraries (the first build takes a
 minute longer) and links them into `alfs-builder`. Unpacking sources and
 writing the rootfs archive, binary packages, and the initramfs all happen
@@ -162,7 +162,7 @@ git submodule update --init --recursive
 ```
 
 The archive libraries are pinned submodules under `third_party/`:
-`libarchive` (v3.8.11), `zlib` (v1.4), `bzip2` (bzip2-1.0.8, from
+`libarchive` (v3.8.12), `zlib` (v1.4), `bzip2` (bzip2-1.0.8, from
 sourceware.org; it ships only a Makefile, so `cmake/bzip2/CMakeLists.txt`
 builds its library), `xz` (v5.8.5), and `zstd` (v1.6.0).
 Every submodule is pinned to an upstream release tag. Each Monday the
