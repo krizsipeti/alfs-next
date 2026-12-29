@@ -493,6 +493,8 @@ void test_github_token()
     require(alfs::runner::github_authorization("https://github.example.com/api/v3/repos/x/releases",
                                                enterprise) == "Authorization: Bearer tok1",
             "a custom API base gets the token");
+    // The arguments are correct: `api` is the URL, `enterprise` the API base.
+    // NOLINTNEXTLINE(readability-suspicious-call-argument)
     require(alfs::runner::github_authorization(api, enterprise).empty(),
             "the public API is outside a custom base");
     require(
