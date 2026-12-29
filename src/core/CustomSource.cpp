@@ -245,8 +245,7 @@ std::string without_port(std::string_view url)
     const std::string_view authority = url.substr(start, url.find('/', start) - start);
     const std::size_t colon = authority.rfind(':');
     if (colon == std::string_view::npos || colon + 1 == authority.size() ||
-        !std::ranges::all_of(authority.substr(colon + 1),
-                             [](char ch) { return is_ascii_digit(ch); }))
+        !std::ranges::all_of(authority.substr(colon + 1), is_ascii_digit))
         return std::string(url);
     return std::string(url.substr(0, start + colon)) +
            std::string(url.substr(start + authority.size()));

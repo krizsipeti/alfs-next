@@ -68,8 +68,7 @@ std::vector<std::string> read_string_array(const toml::table &tbl, std::string_v
 /// @throws None.
 bool is_hex_digest(std::string_view text, std::size_t length)
 {
-    return text.size() == length &&
-           std::ranges::all_of(text, [](char ch) { return is_ascii_hex_digit(ch); });
+    return text.size() == length && std::ranges::all_of(text, is_ascii_hex_digit);
 }
 
 /// @brief Reads the `artifacts` tables of a recipe; other elements are skipped.
