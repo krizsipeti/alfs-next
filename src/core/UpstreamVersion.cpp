@@ -23,8 +23,8 @@ constexpr std::size_t kMaxVersionLength = 64;
 /// @details The list covers the endings the executor's is_safe_source_filename()
 /// refuses as a bare file name, so a recipe's artifact check and the build agree.
 constexpr std::array<std::string_view, 11> kArchiveSuffixes = {
-    ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.lz", ".tar.lzma",
-    ".txz",    ".tbz2",    ".tar.gz",  ".tgz",    ".zip",   ".tar"};
+    ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.lz", ".tar.lzma", ".txz",
+    ".tbz2",   ".tar.gz",  ".tgz",     ".zip",    ".tar"};
 
 /// @brief Prefixes of release tags skipped before the version.
 constexpr std::array<std::string_view, 8> kTagPrefixes = {

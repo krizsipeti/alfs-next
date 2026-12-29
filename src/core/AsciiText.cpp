@@ -29,8 +29,7 @@ char ascii_lower_char(char ch)
 std::string ascii_lower(std::string_view text)
 {
     std::string lowered(text);
-    std::ranges::transform(lowered, lowered.begin(),
-                           [](char ch) { return ascii_lower_char(ch); });
+    std::ranges::transform(lowered, lowered.begin(), [](char ch) { return ascii_lower_char(ch); });
     return lowered;
 }
 

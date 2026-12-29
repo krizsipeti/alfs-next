@@ -101,8 +101,7 @@ void test_hashes()
             "the custom hash leaves the other settings alone");
     require(alfs::core::plan_distro_hash(with_custom) == alfs::core::plan_distro_hash(config),
             "the distro hash leaves the custom packages alone");
-    require(alfs::core::plan_distro_hash(with_custom) !=
-                alfs::core::plan_config_hash(with_custom),
+    require(alfs::core::plan_distro_hash(with_custom) != alfs::core::plan_config_hash(with_custom),
             "the distro hash differs from the full config hash");
     require(alfs::core::plan_distro_hash(other_settings) !=
                 alfs::core::plan_distro_hash(with_custom),

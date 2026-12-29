@@ -35,8 +35,8 @@ using SizeProbe = std::function<long long(const std::string &url)>;
 ///        (github_authorization()); `https://api.github.com` by default.
 /// @return The fetcher.
 /// @throws None.
-[[nodiscard]] TextFetcher http_text_fetcher(
-    long connect_timeout_seconds, int retries,
-    const std::string &github_api_base = "https://api.github.com");
+[[nodiscard]] TextFetcher
+http_text_fetcher(long connect_timeout_seconds, int retries,
+                  const std::string &github_api_base = "https://api.github.com");
 
 } // namespace alfs::runner

@@ -98,9 +98,9 @@ struct HttpDownloadResult
 /// @return `Authorization: Bearer <token>`, or empty without a token or for a URL
 ///         outside @p api_base.
 /// @throws None.
-[[nodiscard]] std::string github_authorization(
-    const std::string &url,
-    const std::string &api_base = "https://api.github.com");
+[[nodiscard]] std::string
+github_authorization(const std::string &url,
+                     const std::string &api_base = "https://api.github.com");
 
 /// @brief Downloads an http(s) or ftp URL into a file with libcurl.
 ///

@@ -538,10 +538,10 @@ std::vector<UpstreamCandidate> list_upstream_candidates(const core::CustomRecipe
                                                         const UpstreamAccess &access)
 {
     const core::CustomSource &source = core::tracked_source(recipe);
-    const TextFetcher fetch_text = access.fetch_text
-                                       ? access.fetch_text
-                                       : http_text_fetcher(kTextConnectTimeout, kTextRetries,
-                                                            access.endpoints.github_api);
+    const TextFetcher fetch_text =
+        access.fetch_text
+            ? access.fetch_text
+            : http_text_fetcher(kTextConnectTimeout, kTextRetries, access.endpoints.github_api);
     switch (source.type)
     {
     case core::CustomSourceType::Git:

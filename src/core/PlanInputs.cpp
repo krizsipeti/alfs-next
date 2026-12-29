@@ -220,8 +220,8 @@ std::string custom_input_text(const DistroConfig &config)
     std::error_code error;
     if (!std::filesystem::is_regular_file(config.custom_file, error))
         return {};
-    std::string text = "\n# custom_file\n" + read_file_or_throw(config.custom_file,
-                                                                 "the custom packages file");
+    std::string text =
+        "\n# custom_file\n" + read_file_or_throw(config.custom_file, "the custom packages file");
     // A new release from `custom-update` changes the plan without a change of the recipes.
     // Without a lock the text stays as before, so existing plans keep their hash.
     const std::filesystem::path lock = custom_lock_path(config.custom_file);
