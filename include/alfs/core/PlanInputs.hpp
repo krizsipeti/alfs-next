@@ -37,6 +37,18 @@ namespace alfs::core
 /// @throws std::runtime_error If OpenSSL cannot calculate the digest.
 [[nodiscard]] std::string plan_custom_hash(const DistroConfig &config);
 
+/// @brief Hashes the plan configuration without the custom packages.
+///
+/// @details SHA-256 of the same text `plan_config_hash()` hashes with the
+/// `[books].custom_file` setting cleared, so the plan freshness check can tell a
+/// change in `distro.toml` (and its overlay and kernel inputs) from one in the
+/// custom packages (core::BuildPlan::distro_hash).
+///
+/// @param config Configuration `plan` reads.
+/// @return Lowercase hexadecimal SHA-256 digest.
+/// @throws std::runtime_error If the configuration cannot be serialized.
+[[nodiscard]] std::string plan_distro_hash(const DistroConfig &config);
+
 /// @brief Finds a rules file: as given, else among the rules shipped with alfs-next.
 ///
 /// @details A relative path missing under the working directory (the menu runs

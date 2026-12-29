@@ -488,6 +488,22 @@ void test_github_token()
             "the downloads stay anonymous");
     require(alfs::runner::github_authorization("https://api.github.com.evil.test/x").empty(),
             "another API host stays anonymous");
+    // A custom API base authenticates its own URLs and nothing else.
+    const std::string enterprise = "https://github.example.com/api/v3";
+    require(alfs::runner::github_authorization(
+                "https://github.example.com/api/v3/repos/x/releases", enterprise) ==
+                "Authorization: Bearer tok1",
+            "a custom API base gets the token");
+    require(alfs::runner::github_authorization(api, enterprise).empty(),
+            "the public API is outside a custom base");
+    require(alfs::runner::github_authorization("https://github.example.com/api/v3repos/x",
+                                               enterprise)
+                .empty(),
+            "a base without the slash is not a prefix");
+    require(alfs::runner::github_authorization("https://github.example.com/api/v3/repos/x",
+                                               "https://github.example.com/api/v3/") ==
+                "Authorization: Bearer tok1",
+            "a trailing slash in the base is ignored");
     setenv("GITHUB_TOKEN", "", 1); // NOLINT(concurrency-mt-unsafe)
     require(alfs::runner::github_authorization(api).empty(), "an empty token is none");
     unsetenv("GITHUB_TOKEN");      // NOLINT(concurrency-mt-unsafe)

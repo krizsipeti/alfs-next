@@ -83,6 +83,32 @@ void test_hashes()
     require(alfs::core::plan_config_hash(jobs) != base,
             "a changed init system changes the config hash");
 
+    // The custom hash covers the custom packages alone; the distro hash leaves them out.
+    const std::filesystem::path custom_directory =
+        scratch_directory("alfs-test-plan-inputs-custom");
+    const std::filesystem::path custom_file = custom_directory / "custom.toml";
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    const std::string empty_custom = alfs::core::plan_custom_hash(config);
+    require(empty_custom.size() == 64, "plan_custom_hash is a SHA-256 hex digest");
+    alfs::core::DistroConfig with_custom = config;
+    with_custom.custom_file = custom_file.string();
+    require(alfs::core::plan_custom_hash(with_custom) != empty_custom,
+            "a custom file changes the custom hash");
+    alfs::core::DistroConfig other_settings = with_custom;
+    other_settings.init_system = "sysvinit";
+    require(alfs::core::plan_custom_hash(other_settings) ==
+                alfs::core::plan_custom_hash(with_custom),
+            "the custom hash leaves the other settings alone");
+    require(alfs::core::plan_distro_hash(with_custom) == alfs::core::plan_distro_hash(config),
+            "the distro hash leaves the custom packages alone");
+    require(alfs::core::plan_distro_hash(with_custom) !=
+                alfs::core::plan_config_hash(with_custom),
+            "the distro hash differs from the full config hash");
+    require(alfs::core::plan_distro_hash(other_settings) !=
+                alfs::core::plan_distro_hash(with_custom),
+            "a changed init system changes the distro hash");
+    std::filesystem::remove_all(custom_directory);
+
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-rules");
     const std::filesystem::path rules = directory / "rules.toml";
     write_file(rules, "a = 1\n");
@@ -153,6 +179,7 @@ void test_freshness()
     alfs::core::BuildPlan custom_plan;
     custom_plan.book_revisions = books;
     custom_plan.config_hash = alfs::core::plan_config_hash(custom_config);
+    custom_plan.distro_hash = alfs::core::plan_distro_hash(custom_config);
     custom_plan.custom_hash = alfs::core::plan_custom_hash(custom_config);
     custom_plan.rule_files = {rules.string()};
     custom_plan.rules_hash = alfs::core::plan_rules_hash({rules});
@@ -162,14 +189,31 @@ void test_freshness()
             "a plan over a custom packages file is fresh");
     write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
     freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
-    require(freshness.reasons.size() == 1 &&
-                freshness.reasons[0] == "distro.toml or the custom packages changed",
-            "a changed custom packages file is named: " + freshness.reasons[0]);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "the custom packages changed",
+            "a changed custom packages file is named as such");
     write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
     custom_config.init_system = "sysvinit";
     freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
     require(freshness.reasons.size() == 1 && freshness.reasons[0] == "distro.toml changed",
-            "a changed distro.toml alone keeps the old reason");
+            "a changed distro.toml alone is named as such");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 2 && freshness.reasons[0] == "distro.toml changed" &&
+                freshness.reasons[1] == "the custom packages changed",
+            "a change of both names both");
+    // A plan without the separate hashes keeps the old wording.
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    custom_config.init_system = "systemd";
+    alfs::core::BuildPlan old_plan;
+    old_plan.book_revisions = books;
+    old_plan.config_hash = alfs::core::plan_config_hash(custom_config);
+    old_plan.rule_files = {rules.string()};
+    old_plan.rules_hash = alfs::core::plan_rules_hash({rules});
+    alfs::core::save_build_plan(old_plan, directory / "old-plan");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(directory / "old-plan", custom_config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "distro.toml changed",
+            "an old plan keeps the old wording");
 
     write_file(plan_dir / "manifest.json", "{ not json");
     freshness = alfs::core::check_plan_freshness(plan_dir, config, books);

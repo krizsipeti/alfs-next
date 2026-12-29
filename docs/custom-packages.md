@@ -358,6 +358,12 @@ with its API requests only — never with a download — which raises the limit.
 Without a token, a long list of `github` sources may need a second run an
 hour later (`git` sources do not use the API).
 
+The token is built only for the API base the release list is read from
+(`https://api.github.com`). libcurl drops an `Authorization` header when a
+redirect leads to another host (since 7.58.0), so following a release asset
+to a CDN or another host never carries the token. A run that points the API
+at a mirror sends the token to that mirror and to no other host.
+
 ## Not yet supported
 
 Go modules and npm packages are not downloaded ahead of the build: `go.sum`

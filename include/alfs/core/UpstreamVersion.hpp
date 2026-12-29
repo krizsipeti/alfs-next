@@ -107,8 +107,8 @@ version_from_filename(std::string_view filename, const std::vector<std::string> 
 ///
 /// @param suffix Suffix from source_archive_suffix().
 /// @return 0 for `.tar.xz` (preferred), growing for `.tar.zst`, `.tar.bz2`, `.tar.lz`,
-///         `.tar.lzma`, `.txz`, `.tbz2`, `.tar.gz`, `.tgz`, and `.zip`; a large number
-///         for anything else.
+///         `.tar.lzma`, `.txz`, `.tbz2`, `.tar.gz`, `.tgz`, `.zip`, and `.tar`; a large
+///         number for anything else.
 /// @throws None.
 [[nodiscard]] int source_archive_rank(std::string_view suffix);
 

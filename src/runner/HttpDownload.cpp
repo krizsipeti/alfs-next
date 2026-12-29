@@ -202,11 +202,13 @@ void reject_unusable_body(const std::filesystem::path &destination,
 /// @param destination File receiving the body (truncated).
 /// @param options Limits and hooks.
 /// @param user_agent User-Agent header.
+/// @param authorization Authorization header to send, or empty (github_authorization()).
 /// @return The attempt; its error is empty when a usable body arrived.
 /// @throws std::runtime_error If the destination cannot be written or inspected.
 Attempt perform_attempt(CURL *curl, const std::string &url,
                         const std::filesystem::path &destination,
-                        const HttpDownloadOptions &options, const char *user_agent)
+                        const HttpDownloadOptions &options, const char *user_agent,
+                        const std::string &authorization)
 {
     std::ofstream output(destination, std::ios::binary | std::ios::trunc);
     if (!output)
@@ -229,8 +231,8 @@ Attempt perform_attempt(CURL *curl, const std::string &url,
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, error_buffer.data());
     // The GitHub REST API takes a bearer token (GITHUB_TOKEN) to raise its rate
-    // limit; no other request carries it (github_authorization()).
-    const std::string authorization = github_authorization(url);
+    // limit; no other request carries it (github_authorization()). libcurl strips
+    // the header again when a redirect leads to another host (7.58.0 and newer).
     const std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> request_headers(
         authorization.empty() ? nullptr : curl_slist_append(nullptr, authorization.c_str()),
         &curl_slist_free_all);
@@ -289,10 +291,15 @@ bool is_downloadable_url(std::string_view url, bool allow_file)
            scheme.starts_with("ftp://") || (allow_file && scheme.starts_with("file://"));
 }
 
-std::string github_authorization(const std::string &url)
+std::string github_authorization(const std::string &url, const std::string &api_base)
 {
-    // Only the API host, so a token never reaches another server alfs-next downloads from.
-    if (!url.starts_with("https://api.github.com/"))
+    // Only URLs under the API base, so a token never reaches another server alfs-next
+    // downloads from; libcurl strips the header again when a redirect leads to another
+    // host (7.58.0 and newer).
+    std::string base = api_base;
+    while (!base.empty() && base.back() == '/')
+        base.pop_back();
+    if (base.empty() || !url.starts_with(base + "/"))
         return {};
     for (const char *name : {"GITHUB_TOKEN", "GH_TOKEN"})
     {
@@ -315,6 +322,8 @@ HttpDownloadResult http_download(const std::string &url, const std::filesystem::
     }
     ensure_libcurl_initialized();
 
+    // One header for all attempts: the URL and the API base do not change between them.
+    const std::string authorization = github_authorization(url, options.github_api_base);
     const int max_attempts = std::max(0, options.retries) + 1;
     std::size_t agent = 0;
     for (int attempt_number = 1;; ++attempt_number)
@@ -327,7 +336,8 @@ HttpDownloadResult http_download(const std::string &url, const std::filesystem::
         }
         const char *user_agent =
             options.user_agent.empty() ? kUserAgents.at(agent) : options.user_agent.c_str();
-        const Attempt attempt = perform_attempt(curl.get(), url, destination, options, user_agent);
+        const Attempt attempt =
+            perform_attempt(curl.get(), url, destination, options, user_agent, authorization);
         result.http_code = attempt.http_code;
         result.served_url = attempt.served_url;
         result.error = attempt.error;

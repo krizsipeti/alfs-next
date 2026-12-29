@@ -37,10 +37,10 @@ namespace fs = std::filesystem;
 using alfs::test::require;
 
 /// @brief Manifest values that differ between runs and checkouts: the digests of the
-///        configuration and its custom packages, the digests of the rule files, and the Git
-///        revision of alfs-builder.
-constexpr std::array<std::string_view, 4> kVolatileKeys{"config_hash", "custom_hash", "rules_hash",
-                                                        "tool_version"};
+///        configuration, its custom packages, and the rule files, and the Git revision of
+///        alfs-builder.
+constexpr std::array<std::string_view, 5>
+    kVolatileKeys{"config_hash", "custom_hash", "distro_hash", "rules_hash", "tool_version"};
 
 /// @brief Lines of context printed around a difference.
 constexpr std::size_t kContextLines = 3;

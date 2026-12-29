@@ -1,5 +1,6 @@
 #include "alfs/core/CustomSource.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/UpstreamVersion.hpp"
@@ -7,7 +8,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <initializer_list>
 #include <stdexcept>
@@ -21,24 +21,6 @@ namespace alfs::core
 
 namespace
 {
-/// @brief Tells whether a character is an ASCII letter or digit.
-/// @param ch Character.
-/// @return True for `0`-`9`, `a`-`z`, and `A`-`Z`, whatever the locale says.
-/// @throws None.
-bool is_ascii_alnum(char ch)
-{
-    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-}
-
-/// @brief Lowers an ASCII letter.
-/// @param ch Character.
-/// @return The letter in lower case, or @p ch unchanged.
-/// @throws None.
-char ascii_lower_char(char ch)
-{
-    return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch;
-}
-
 /// @brief A Git URL split into its host and path.
 struct UrlParts
 {
@@ -136,7 +118,7 @@ bool is_valid_series(std::string_view series)
         return false;
     return std::ranges::all_of(
         series,
-        [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0 || ch == '.'; });
+        [](char ch) { return is_ascii_digit(ch) || ch == '.'; });
 }
 
 /// @brief Adds a problem for every setting the source type does not use.
@@ -266,7 +248,7 @@ std::string without_port(std::string_view url)
     const std::size_t colon = authority.rfind(':');
     if (colon == std::string_view::npos || colon + 1 == authority.size() ||
         !std::ranges::all_of(authority.substr(colon + 1), [](char ch)
-                             { return std::isdigit(static_cast<unsigned char>(ch)) != 0; }))
+                             { return is_ascii_digit(ch); }))
         return std::string(url);
     return std::string(url.substr(0, start + colon)) +
            std::string(url.substr(start + authority.size()));

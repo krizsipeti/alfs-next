@@ -232,6 +232,7 @@ add_library(alfs_core STATIC
     src/core/SafeFile.cpp
     src/core/ConfigSave.cpp
     src/core/ShellText.cpp
+    src/core/AsciiText.cpp
     src/core/Subprocess.cpp
     src/core/PackageNode.cpp
     src/core/BuildPlan.cpp

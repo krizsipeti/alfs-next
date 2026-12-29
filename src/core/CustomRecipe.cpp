@@ -1,5 +1,6 @@
 #include "alfs/core/CustomRecipe.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/CustomBuild.hpp"
 #include "alfs/core/CustomSource.hpp"
 #include "alfs/core/ExecContext.hpp"
@@ -9,13 +10,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <filesystem>
 #include <format>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -41,15 +42,6 @@ constexpr std::array<std::string_view, 18> kPackageKeys = {
 constexpr std::array<std::string_view, 3> kBuildKeys = {"configure_args", "pre_commands",
                                                         "post_commands"};
 
-/// @brief Tells whether a character is an ASCII letter or digit, whatever the locale.
-/// @param ch Character.
-/// @return True for `A`-`Z`, `a`-`z`, and `0`-`9`.
-/// @throws None.
-bool is_ascii_alnum(char ch)
-{
-    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
-}
-
 /// @brief Reads the strings of a TOML array; other elements are skipped.
 /// @param tbl Table holding the array.
 /// @param key Name of the array.
@@ -69,19 +61,6 @@ std::vector<std::string> read_string_array(const toml::table &tbl, std::string_v
     return out;
 }
 
-/// @brief Lowers ASCII letters.
-/// @param text Text.
-/// @return The text with `A`-`Z` lowered.
-/// @throws std::bad_alloc If memory runs out.
-std::string ascii_lower(std::string_view text)
-{
-    std::string lowered(text);
-    std::ranges::transform(
-        lowered, lowered.begin(), [](unsigned char ch)
-        { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; });
-    return lowered;
-}
-
 /// @brief Tells whether a text is a hexadecimal digest of the given length.
 /// @param text Digest as written.
 /// @param length Expected number of hexadecimal characters.
@@ -90,8 +69,7 @@ std::string ascii_lower(std::string_view text)
 bool is_hex_digest(std::string_view text, std::size_t length)
 {
     return text.size() == length &&
-           std::ranges::all_of(text, [](char ch)
-                               { return std::isxdigit(static_cast<unsigned char>(ch)) != 0; });
+           std::ranges::all_of(text, [](char ch) { return is_ascii_hex_digit(ch); });
 }
 
 /// @brief Reads the `artifacts` tables of a recipe; other elements are skipped.
@@ -121,6 +99,7 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::st
             if (art.filename.empty() || art.filename == "." ||
                 art.filename.find('/') != std::string::npos ||
                 art.filename.find('\\') != std::string::npos ||
+                art.filename.find('\0') != std::string::npos ||
                 art.filename.find("..") != std::string::npos ||
                 is_bare_archive_suffix(art.filename))
                 throw std::runtime_error(label + ": the artifact filename '" + art.filename +
@@ -397,17 +376,17 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
 std::vector<CustomRecipe> recipes_from(const toml::table &root, const std::filesystem::path &path)
 {
     std::vector<CustomRecipe> recipes;
+    std::unordered_set<std::string> seen_ids;
     const toml::array *packages = root["package"].as_array();
     if (!packages)
         return recipes;
     for (const toml::node &item : *packages)
     {
         CustomRecipe recipe = read_recipe(item, path);
-        const bool repeated = std::ranges::any_of(recipes, [&](const CustomRecipe &known)
-                                                  { return known.id == recipe.id; });
-        if (repeated)
+        if (seen_ids.contains(recipe.id))
             throw std::runtime_error("Custom package '" + recipe.id + "' appears twice in " +
                                      path.string());
+        seen_ids.insert(recipe.id);
         recipes.push_back(std::move(recipe));
     }
     return recipes;

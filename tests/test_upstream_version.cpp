@@ -114,10 +114,17 @@ void test_archive_suffixes()
     require(alfs::core::source_archive_suffix("a-1.TGZ") == ".TGZ", "suffixes in any case");
     require(alfs::core::source_archive_suffix("a-1.tar.gz.sig").empty(), "no signature");
     require(alfs::core::source_archive_suffix(".tar.gz").empty(), "a bare suffix is no archive");
+    require(alfs::core::source_archive_suffix("a.tar") == ".tar", ".tar is an archive suffix");
     require(alfs::core::source_archive_rank(".tar.xz") < alfs::core::source_archive_rank(".tar.gz"),
             ".tar.xz before .tar.gz");
     require(alfs::core::source_archive_rank(".tar.bz2") < alfs::core::source_archive_rank(".zip"),
             ".tar.bz2 before .zip");
+    require(alfs::core::source_archive_rank(".tar") > alfs::core::source_archive_rank(".zip"),
+            ".tar is ranked last");
+    require(alfs::core::is_bare_archive_suffix(".tar"), "a bare .tar is a bare archive suffix");
+    require(alfs::core::is_bare_archive_suffix(".TAR"), "a bare suffix in any case");
+    require(!alfs::core::is_bare_archive_suffix("a.tar"),
+            "a name with a stem is not a bare archive suffix");
 }
 
 /// @brief Checks versions read with a recipe's regular expression.
