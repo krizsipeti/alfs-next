@@ -17,7 +17,7 @@ void ensure_libcurl_initialized();
 /// @details The one literal every default comes from (`HttpDownloadOptions`,
 /// `http_text_fetcher()`, `UpstreamEndpoints`), so the downloads that may carry
 /// `GITHUB_TOKEN` cannot drift apart from the API the release lists are read from.
-inline constexpr char kDefaultGithubApiBase[] = "https://api.github.com";
+inline constexpr std::string_view kDefaultGithubApiBase = "https://api.github.com";
 
 /// @brief A failed attempt that http_download() is about to repeat.
 struct DownloadRetry
@@ -59,7 +59,7 @@ struct HttpDownloadOptions
     bool allow_file_url = false;
     /// @brief Base URL of the GitHub API whose requests may carry the token
     ///        (github_authorization()); kDefaultGithubApiBase by default.
-    std::string github_api_base = kDefaultGithubApiBase;
+    std::string github_api_base = std::string(kDefaultGithubApiBase);
     /// @brief Polled during the transfer and the waits; true aborts the download.
     std::function<bool()> should_stop;
     /// @brief Receives the expected total (0 when unknown) and the bytes so far.
@@ -106,8 +106,9 @@ struct HttpDownloadResult
 /// @return `Authorization: Bearer <token>`, or empty without a usable token, for a
 ///         URL outside @p api_base, or when sending it would not be safe.
 /// @throws None.
-[[nodiscard]] std::string github_authorization(const std::string &url,
-                                               const std::string &api_base = kDefaultGithubApiBase);
+[[nodiscard]] std::string
+github_authorization(const std::string &url,
+                     const std::string &api_base = std::string(kDefaultGithubApiBase));
 
 /// @brief Downloads an http(s) or ftp URL into a file with libcurl.
 ///

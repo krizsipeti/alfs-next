@@ -38,6 +38,6 @@ using SizeProbe = std::function<long long(const std::string &url)>;
 /// @throws None.
 [[nodiscard]] TextFetcher
 http_text_fetcher(long connect_timeout_seconds, int retries,
-                  const std::string &github_api_base = kDefaultGithubApiBase);
+                  const std::string &github_api_base = std::string(kDefaultGithubApiBase));
 
 } // namespace alfs::runner

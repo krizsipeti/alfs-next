@@ -67,7 +67,7 @@ using GitRefLister = std::function<std::vector<FirmwareRef>(const std::string &u
 struct UpstreamEndpoints
 {
     /// @brief GitHub's REST API.
-    std::string github_api = kDefaultGithubApiBase;
+    std::string github_api = std::string(kDefaultGithubApiBase);
     /// @brief GitHub's web site, which serves the tag archives.
     std::string github_web = "https://github.com";
     /// @brief SourceForge's web site, which serves the project feeds.
