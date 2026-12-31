@@ -114,10 +114,33 @@ void test_archive_suffixes()
     require(alfs::core::source_archive_suffix("a-1.TGZ") == ".TGZ", "suffixes in any case");
     require(alfs::core::source_archive_suffix("a-1.tar.gz.sig").empty(), "no signature");
     require(alfs::core::source_archive_suffix(".tar.gz").empty(), "a bare suffix is no archive");
+    require(alfs::core::source_archive_suffix("a.tar") == ".tar", ".tar is an archive suffix");
     require(alfs::core::source_archive_rank(".tar.xz") < alfs::core::source_archive_rank(".tar.gz"),
             ".tar.xz before .tar.gz");
     require(alfs::core::source_archive_rank(".tar.bz2") < alfs::core::source_archive_rank(".zip"),
             ".tar.bz2 before .zip");
+    require(alfs::core::source_archive_rank(".tar") > alfs::core::source_archive_rank(".zip"),
+            ".tar is ranked last");
+    require(alfs::core::is_bare_archive_suffix(".tar"), "a bare .tar is a bare archive suffix");
+    require(alfs::core::is_bare_archive_suffix(".TAR"), "a bare suffix in any case");
+    require(alfs::core::is_bare_archive_suffix(".tbz2") &&
+                alfs::core::is_bare_archive_suffix(".tar.lzma") &&
+                alfs::core::is_bare_archive_suffix(".TBZ2"),
+            "a bare .tbz2 and .tar.lzma are bare archive suffixes");
+    require(!alfs::core::is_bare_archive_suffix("a.tar"),
+            "a name with a stem is not a bare archive suffix");
+    require(alfs::core::is_safe_source_filename("gcc-14.2.0.tar.xz") &&
+                alfs::core::is_safe_source_filename(".hidden") &&
+                alfs::core::is_safe_source_filename("a.tbz2"),
+            "an ordinary name is a safe source file name");
+    require(!alfs::core::is_safe_source_filename(".tbz2") &&
+                !alfs::core::is_safe_source_filename(".tar.lzma") &&
+                !alfs::core::is_safe_source_filename(".ZIP") &&
+                !alfs::core::is_safe_source_filename("") &&
+                !alfs::core::is_safe_source_filename(".") &&
+                !alfs::core::is_safe_source_filename("sub/f.tar.xz") &&
+                !alfs::core::is_safe_source_filename("..f.tar.xz"),
+            "empty, dot, path, and bare-suffix names are not safe source file names");
 }
 
 /// @brief Checks versions read with a recipe's regular expression.

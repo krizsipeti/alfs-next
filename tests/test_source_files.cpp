@@ -260,8 +260,10 @@ void test_safe_source_filename()
                    "a name containing `\\` is refused");
     require_answer(is_safe_source_filename, {"\0"sv, "fix.patch\0"sv, "fix\0.patch"sv}, false,
                    "a name containing a NUL byte is refused");
-    require_answer(is_safe_source_filename, {".zip", ".ZIP", ".tar.gz"}, false,
-                   "a name that is only an archive suffix, whose stem is empty, is refused");
+    require_answer(is_safe_source_filename,
+                   {".zip", ".ZIP", ".tar.gz", ".tbz2", ".TBZ2", ".tar.lzma"}, false,
+                   "a name that is only an archive suffix, whose stem is empty, is refused; "
+                   ".tbz2 and .tar.lzma match the recipe check's list");
     require_answer(is_safe_source_filename, {"flat-1.0.zip", "FLAT-2.0.ZIP", "zlib-1.3.1.tar.gz"},
                    true, "the same suffixes after a name are safe");
 }
@@ -457,8 +459,10 @@ void test_bare_archive_suffix()
 {
     require_answer(is_bare_archive_suffix,
                    {".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar",
-                    ".zip", ".ZIP", ".Tar.Gz"},
-                   true, "every listed suffix on its own, in any case, is a bare suffix");
+                    ".zip", ".ZIP", ".Tar.Gz", ".tbz2", ".TBZ2", ".tar.lzma"},
+                   true,
+                   "every listed suffix on its own, in any case, is a bare suffix, .tbz2 and "
+                   ".tar.lzma included though they are no archive file names here");
     require_answer(is_bare_archive_suffix,
                    {"flat-1.0.zip", "FLAT-2.0.ZIP", "zlib-1.3.1.tar.gz", "x.zip", ".hidden.zip"},
                    false, "a suffix after a name is no bare suffix");

@@ -1,5 +1,6 @@
 #include "alfs/core/CustomSource.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/Config.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/UpstreamVersion.hpp"
@@ -7,7 +8,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <initializer_list>
 #include <stdexcept>
@@ -49,7 +49,7 @@ UrlParts split_http_url(std::string_view url)
     if (host.find_first_of("@:?#") != std::string_view::npos)
         return parts;
     for (const char ch : host)
-        parts.host.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        parts.host.push_back(ascii_lower_char(ch));
     std::string_view path =
         slash == std::string_view::npos ? std::string_view() : rest.substr(slash);
     while (!path.empty())
@@ -74,12 +74,9 @@ bool is_plain_component(std::string_view component)
 {
     if (component.empty() || component.front() == '.' || component.front() == '-')
         return false;
-    return std::ranges::all_of(component,
-                               [](char ch)
-                               {
-                                   return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
-                                          ch == '.' || ch == '_' || ch == '-';
-                               });
+    return std::ranges::all_of(
+        component,
+        [](char ch) { return is_ascii_alnum(ch) || ch == '.' || ch == '_' || ch == '-'; });
 }
 
 /// @brief Joins path components with `/`.
@@ -119,9 +116,7 @@ bool is_valid_series(std::string_view series)
     if (series.empty() || series.front() == '.' || series.back() == '.' ||
         series.find("..") != std::string_view::npos)
         return false;
-    return std::ranges::all_of(
-        series,
-        [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0 || ch == '.'; });
+    return std::ranges::all_of(series, [](char ch) { return is_ascii_digit(ch) || ch == '.'; });
 }
 
 /// @brief Adds a problem for every setting the source type does not use.
@@ -208,9 +203,8 @@ void check_release_source(const CustomSource &source, std::vector<std::string> &
             !std::ranges::all_of(source.path,
                                  [](char ch)
                                  {
-                                     return std::isalnum(static_cast<unsigned char>(ch)) != 0 ||
-                                            std::string_view("._+-/ ").find(ch) !=
-                                                std::string_view::npos;
+                                     return is_ascii_alnum(ch) || std::string_view("._+-/ ").find(
+                                                                      ch) != std::string_view::npos;
                                  }))
             problems.emplace_back("'path' must be a folder of the project's files");
         break;
@@ -251,8 +245,7 @@ std::string without_port(std::string_view url)
     const std::string_view authority = url.substr(start, url.find('/', start) - start);
     const std::size_t colon = authority.rfind(':');
     if (colon == std::string_view::npos || colon + 1 == authority.size() ||
-        !std::ranges::all_of(authority.substr(colon + 1), [](char ch)
-                             { return std::isdigit(static_cast<unsigned char>(ch)) != 0; }))
+        !std::ranges::all_of(authority.substr(colon + 1), is_ascii_digit))
         return std::string(url);
     return std::string(url.substr(0, start + colon)) +
            std::string(url.substr(start + authority.size()));
@@ -278,7 +271,7 @@ CustomSourceGuess make_guess(CustomSource source, std::string_view name)
 {
     CustomSourceGuess guess{.source = std::move(source), .id = {}, .name = std::string(name)};
     for (const char ch : name)
-        guess.id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        guess.id.push_back(ascii_lower_char(ch));
     if (!is_valid_custom_package_id(guess.id))
         guess.id.clear();
     return guess;

@@ -1,19 +1,23 @@
 #include "alfs/core/CustomRecipe.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/CustomBuild.hpp"
 #include "alfs/core/CustomSource.hpp"
 #include "alfs/core/ExecContext.hpp"
+#include "alfs/core/UpstreamVersion.hpp"
 
 #include <toml++/toml.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,15 +43,6 @@ constexpr std::array<std::string_view, 18> kPackageKeys = {
 constexpr std::array<std::string_view, 3> kBuildKeys = {"configure_args", "pre_commands",
                                                         "post_commands"};
 
-/// @brief Tells whether a character is an ASCII letter or digit, whatever the locale.
-/// @param ch Character.
-/// @return True for `A`-`Z`, `a`-`z`, and `0`-`9`.
-/// @throws None.
-bool is_ascii_alnum(char ch)
-{
-    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
-}
-
 /// @brief Reads the strings of a TOML array; other elements are skipped.
 /// @param tbl Table holding the array.
 /// @param key Name of the array.
@@ -67,11 +62,51 @@ std::vector<std::string> read_string_array(const toml::table &tbl, std::string_v
     return out;
 }
 
+/// @brief Tells whether a text is a hexadecimal digest of the given length.
+/// @param text Digest as written.
+/// @param length Expected number of hexadecimal characters.
+/// @return True for exactly @p length hexadecimal characters.
+/// @throws None.
+bool is_hex_digest(std::string_view text, std::size_t length)
+{
+    return text.size() == length && std::ranges::all_of(text, is_ascii_hex_digit);
+}
+
+/// @brief Tells whether a text is a downloadable artifact URL.
+///
+/// @details The scheme is compared without regard to case, as `HttpDownload` compares
+/// it, so `HTTPS://…` is accepted here exactly when the download accepts it; the
+/// address must still name a host, which a bare `http://` or `http:///path` does not.
+///
+/// @param url URL as written in the recipe.
+/// @return True for an `http://`, `https://`, or `ftp://` address with a host.
+/// @throws std::bad_alloc If the lowered scheme cannot be stored.
+bool is_downloadable_artifact_url(std::string_view url)
+{
+    const std::string lowered = ascii_lower(url.substr(0, std::min<std::size_t>(url.size(), 8)));
+    std::size_t host_begin = 0;
+    if (lowered.starts_with("https://"))
+        host_begin = 8;
+    else if (lowered.starts_with("http://"))
+        host_begin = 7;
+    else if (lowered.starts_with("ftp://"))
+        host_begin = 6;
+    else
+        return false;
+    const std::string_view rest = url.substr(std::min(host_begin, url.size()));
+    const std::size_t host_end = rest.find_first_of("/?#");
+    const std::string_view host = rest.substr(0, host_end);
+    return !host.empty() && std::ranges::none_of(host, [](char ch) { return ch <= ' '; });
+}
+
 /// @brief Reads the `artifacts` tables of a recipe; other elements are skipped.
 /// @param tbl The package's `[[package]]` table.
+/// @param label Recipe label for messages.
 /// @return The artifacts in order.
+/// @throws std::runtime_error If an artifact has no file name for the sources directory, a
+///         URL the executor cannot download, or a checksum that does not fit its algorithm.
 /// @throws std::bad_alloc If the artifact list cannot grow.
-std::vector<SourceArtifact> read_artifacts(const toml::table &tbl)
+std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::string &label)
 {
     std::vector<SourceArtifact> artifacts;
     if (const toml::array *arts = tbl["artifacts"].as_array())
@@ -87,6 +122,37 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl)
             art.hash_algo = (*art_tbl)["hash_algo"].value_or(std::string{});
             art.checksum = (*art_tbl)["checksum"].value_or(std::string{});
             art.is_patch = (*art_tbl)["is_patch"].value_or(false);
+            // The executor refuses all of this at build time; say so when the file is read.
+            // is_safe_source_filename() is the executor's own predicate (through its
+            // runner alias), so the two checks cannot disagree about a name.
+            if (!is_safe_source_filename(art.filename))
+                throw std::runtime_error(label + ": the artifact filename '" + art.filename +
+                                         "' cannot name a file in the sources directory");
+            if (!art.url.empty() && !is_downloadable_artifact_url(art.url))
+                throw std::runtime_error(label + ": the artifact URL '" + art.url +
+                                         "' is not an http://, https://, or ftp:// address "
+                                         "naming a host");
+            if (art.checksum.empty())
+            {
+                if (!art.hash_algo.empty())
+                    throw std::runtime_error(label + ": the artifact names a 'hash_algo' "
+                                                     "without a checksum");
+            }
+            else
+            {
+                if (art.hash_algo.empty())
+                    throw std::runtime_error(label + ": the artifact names a 'checksum' "
+                                                     "without a 'hash_algo'");
+                const std::string algo = ascii_lower(art.hash_algo);
+                const std::size_t digits = algo == "sha256" ? 64 : algo == "md5" ? 32 : 0;
+                if (digits == 0)
+                    throw std::runtime_error(label + ": the artifact checksum algorithm '" +
+                                             art.hash_algo + "' is not sha256 or md5");
+                if (!is_hex_digest(art.checksum, digits))
+                    throw std::runtime_error(std::format(
+                        "{}: the artifact's {} checksum must be {} hexadecimal characters", label,
+                        algo, digits));
+            }
             artifacts.push_back(std::move(art));
         }
     }
@@ -322,7 +388,7 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
     recipe.runtime = read_string_array(*tbl, "runtime");
     recipe.estimated_sbu = (*tbl)["estimated_sbu"].value_or(0.0);
     recipe.estimated_disk_mb = (*tbl)["estimated_disk_mb"].value_or(0.0);
-    recipe.artifacts = read_artifacts(*tbl);
+    recipe.artifacts = read_artifacts(*tbl, label);
     if (const toml::node *source = tbl->get("source"))
         recipe.source = read_source(*source, recipe, label);
     return recipe;
@@ -332,21 +398,28 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
 /// @param root The file's root table.
 /// @param path Custom packages file, for messages.
 /// @return The recipes in file order.
-/// @throws std::runtime_error If an entry is invalid or a tracked package appears twice.
+/// @throws std::runtime_error If an entry is invalid or a package ID appears twice (the
+///         second recipe would otherwise silently replace the first in the plan).
 std::vector<CustomRecipe> recipes_from(const toml::table &root, const std::filesystem::path &path)
 {
     std::vector<CustomRecipe> recipes;
+    std::unordered_map<std::string, std::uint32_t> seen_ids;
     const toml::array *packages = root["package"].as_array();
     if (!packages)
         return recipes;
     for (const toml::node &item : *packages)
     {
         CustomRecipe recipe = read_recipe(item, path);
-        const bool repeated = std::ranges::any_of(recipes, [&](const CustomRecipe &known)
-                                                  { return known.id == recipe.id; });
-        if (repeated && recipe.source)
-            throw std::runtime_error("Custom package '" + recipe.id + "' appears twice in " +
-                                     path.string());
+        const std::uint32_t line = item.source().begin.line;
+        if (const auto seen = seen_ids.find(recipe.id); seen != seen_ids.end())
+        {
+            std::string message =
+                "Custom package '" + recipe.id + "' appears twice in " + path.string();
+            if (seen->second != 0 && line != 0)
+                message = std::format("{} (lines {} and {})", message, seen->second, line);
+            throw std::runtime_error(message);
+        }
+        seen_ids.emplace(recipe.id, line);
         recipes.push_back(std::move(recipe));
     }
     return recipes;

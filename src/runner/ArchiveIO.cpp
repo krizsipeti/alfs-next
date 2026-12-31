@@ -1,5 +1,6 @@
 #include "alfs/runner/ArchiveIO.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/ErrnoText.hpp"
 
 #include <archive.h>
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -241,6 +241,17 @@ void copy_member_data(struct archive *reader, struct archive *writer, const std:
 constexpr std::array<std::string_view, 9> kArchiveSuffixes = {
     ".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar", ".zip"};
 
+/// @brief Endings a file name may not consist of alone, in lowercase.
+///
+/// @details The canonical suffix list of core::is_bare_archive_suffix() (see
+/// core::UpstreamVersion): kArchiveSuffixes plus `.tbz2` and `.tar.lzma`, which
+/// is_archive_filename() deliberately does not treat as archives alfs-next extracts
+/// by name. Keeping the bare list identical here means a bare `.tbz2` or `.tar.lzma`
+/// is refused as a source file name by every layer, recipe check included.
+constexpr std::array<std::string_view, 11> kBareArchiveSuffixes = {
+    ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.lz", ".tar.lzma", ".txz",
+    ".tbz2",   ".tar.gz",  ".tgz",     ".zip",    ".tar"};
+
 /// @brief Measures the source archive suffix that ends a file name, ignoring case.
 ///
 /// @param filename Artifact file name.
@@ -251,15 +262,31 @@ std::size_t archive_suffix_size(std::string_view filename)
     const auto ends_filename = [filename](std::string_view suffix)
     {
         return filename.size() >= suffix.size() &&
-               std::ranges::equal(filename.substr(filename.size() - suffix.size()), suffix,
-                                  [](char name_character, char suffix_character)
-                                  {
-                                      return std::tolower(static_cast<unsigned char>(
-                                                 name_character)) == suffix_character;
-                                  });
+               std::ranges::equal(
+                   filename.substr(filename.size() - suffix.size()), suffix,
+                   [](char name_character, char suffix_character)
+                   { return core::ascii_lower_char(name_character) == suffix_character; });
     };
     const auto *const suffix = std::ranges::find_if(kArchiveSuffixes, ends_filename);
     return suffix == kArchiveSuffixes.end() ? 0 : suffix->size();
+}
+
+/// @brief Tells whether a name is one bare archive suffix (see kBareArchiveSuffixes).
+///
+/// @param filename Artifact file name.
+/// @return True when the whole name is one bare suffix, in any case.
+/// @throws None.
+bool is_bare_suffix_name(std::string_view filename)
+{
+    return std::ranges::any_of(
+        kBareArchiveSuffixes,
+        [filename](std::string_view suffix)
+        {
+            return filename.size() == suffix.size() &&
+                   std::ranges::equal(
+                       filename, suffix, [](char name_character, char suffix_character)
+                       { return core::ascii_lower_char(name_character) == suffix_character; });
+        });
 }
 } // namespace
 
@@ -356,7 +383,7 @@ std::string archive_stem(std::string_view filename)
 
 bool is_bare_archive_suffix(std::string_view filename)
 {
-    return !filename.empty() && archive_suffix_size(filename) == filename.size();
+    return !filename.empty() && is_bare_suffix_name(filename);
 }
 
 void read_file_chunks(const std::filesystem::path &path,

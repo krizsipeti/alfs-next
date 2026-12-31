@@ -457,6 +457,53 @@ void test_http_unusable_answers(const fs::path &root)
     require(!fs::exists(destination), "an empty HTTP body leaves no destination");
 }
 
+/// @brief Sends GITHUB_TOKEN only to the API base, and not across a redirect to another host.
+///
+/// @details The header is observed on the wire by the scripted servers: an API request
+/// under the configured base carries it, a download outside the base does not, and a
+/// redirect from the API host name (127.0.0.1) to another (localhost) loses it, which
+/// is libcurl's stripping of Authorization headers on a cross-host redirect.
+/// @param root Test scratch directory.
+/// @throws std::runtime_error If a check fails.
+void test_github_token_on_wire(const fs::path &root)
+{
+    unsetenv("GITHUB_TOKEN");              // NOLINT(concurrency-mt-unsafe)
+    unsetenv("GH_TOKEN");                  // NOLINT(concurrency-mt-unsafe)
+    setenv("GITHUB_TOKEN", "tok-wire", 1); // NOLINT(concurrency-mt-unsafe)
+    const fs::path destination = root / "token.out";
+    ScriptedHttpServer assets({{.body = "asset-body"}});
+    const auto localhost_url = [](const std::string &url)
+    {
+        const std::string loopback = "127.0.0.1";
+        std::string renamed = url;
+        renamed.replace(renamed.find(loopback), loopback.size(), "localhost");
+        return renamed;
+    };
+    ScriptedHttpServer api(
+        {{.body = "api-body"},
+         {.body = "plain-body"},
+         {.status = "302 Found",
+          .headers = "Location: " + localhost_url(assets.url("/asset")) + "\r\n"}});
+    HttpDownloadOptions options;
+    options.retries = 0;
+    options.github_api_base = api.url("/api");
+    require(http_download(api.url("/api/repos/x/releases"), destination, options).ok,
+            "an API download succeeds with a token set");
+    require(http_download(api.url("/file.txt"), destination, options).ok,
+            "a download outside the API base succeeds with a token set");
+    require(http_download(api.url("/api/redirect"), destination, options).ok,
+            "a redirect from the API to another host succeeds with a token set");
+    api.join_and_rethrow();
+    assets.join_and_rethrow();
+    require(api.authorizations().size() == 3 && api.authorizations().front() == "Bearer tok-wire",
+            "the API request carries the token");
+    require(api.authorizations().at(1).empty(), "a download outside the API base is anonymous");
+    require(!api.authorizations().at(2).empty(), "the redirecting API request carried the token");
+    require(assets.authorizations().size() == 1 && assets.authorizations().front().empty(),
+            "the redirect to another host carries no token");
+    unsetenv("GITHUB_TOKEN"); // NOLINT(concurrency-mt-unsafe)
+}
+
 /// @brief Asks a loopback server for file sizes with HEAD requests.
 /// @throws std::runtime_error If a check fails.
 void test_content_length()
@@ -495,5 +542,6 @@ int main(int argc, char **argv)
     cases.run("http_statuses", [&] { test_http_statuses(root.path()); });
     cases.run("http_unusable_answers", [&] { test_http_unusable_answers(root.path()); });
     cases.run("content_length", test_content_length);
+    cases.run("github_token_on_wire", [&] { test_github_token_on_wire(root.path()); });
     return cases.finish();
 }

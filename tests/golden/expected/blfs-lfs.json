@@ -68,6 +68,8 @@
       ]
     ],
     "config_hash": "<varies>",
+    "custom_hash": "<varies>",
+    "distro_hash": "<varies>",
     "distro_name": "golden-blfs",
     "execution_order": [
       "lfs:ch-tools-binutils-pass1",

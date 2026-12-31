@@ -1,11 +1,13 @@
 #include "alfs/core/BuildPlan.hpp"
 #include "alfs/core/Config.hpp"
+#include "alfs/core/CustomRecipe.hpp"
 #include "alfs/core/Paths.hpp"
 #include "alfs/core/PlanInputs.hpp"
 #include "alfs/core/Subprocess.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -42,6 +44,23 @@ std::filesystem::path scratch_directory(const std::string &name)
 void write_file(const std::filesystem::path &path, const std::string &text)
 {
     std::ofstream(path) << text;
+}
+
+/// @brief Returns the error a call throws, or empty when it does not throw.
+/// @param body Call expected to throw.
+/// @return The error message.
+/// @throws None.
+std::string error_of(const std::function<void()> &body)
+{
+    try
+    {
+        body();
+    }
+    catch (const std::exception &error)
+    {
+        return error.what();
+    }
+    return {};
 }
 
 /// @brief Checks that `to_toml` is what `save_to_file` writes and that it loads back.
@@ -82,6 +101,56 @@ void test_hashes()
     jobs.init_system = "sysvinit";
     require(alfs::core::plan_config_hash(jobs) != base,
             "a changed init system changes the config hash");
+
+    // The custom hash covers the custom packages alone; the distro hash leaves them out.
+    const std::filesystem::path custom_directory =
+        scratch_directory("alfs-test-plan-inputs-custom");
+    const std::filesystem::path custom_file = custom_directory / "custom.toml";
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    const std::string empty_custom = alfs::core::plan_custom_hash(config);
+    require(empty_custom.size() == 64, "plan_custom_hash is a SHA-256 hex digest");
+    alfs::core::DistroConfig with_custom = config;
+    with_custom.custom_file = custom_file.string();
+    require(alfs::core::plan_custom_hash(with_custom) != empty_custom,
+            "a custom file changes the custom hash");
+    alfs::core::DistroConfig other_settings = with_custom;
+    other_settings.init_system = "sysvinit";
+    require(alfs::core::plan_custom_hash(other_settings) ==
+                alfs::core::plan_custom_hash(with_custom),
+            "the custom hash leaves the other settings alone");
+    require(alfs::core::plan_distro_hash(with_custom) == alfs::core::plan_distro_hash(config),
+            "the distro hash leaves the custom packages alone");
+    require(alfs::core::plan_distro_hash(with_custom) != alfs::core::plan_config_hash(with_custom),
+            "the distro hash differs from the full config hash");
+    require(alfs::core::plan_distro_hash(other_settings) !=
+                alfs::core::plan_distro_hash(with_custom),
+            "a changed init system changes the distro hash");
+    // A missing custom file hashes as its header alone, exactly as an empty one
+    // does: the hashing before the separate hashes existed keeps its values.
+    alfs::core::DistroConfig missing_custom = config;
+    missing_custom.custom_file = (custom_directory / "missing.toml").string();
+    const std::filesystem::path empty_file = custom_directory / "empty.toml";
+    write_file(empty_file, "");
+    alfs::core::DistroConfig empty_custom_config = config;
+    empty_custom_config.custom_file = empty_file.string();
+    require(alfs::core::plan_custom_hash(missing_custom) ==
+                alfs::core::plan_custom_hash(empty_custom_config),
+            "a missing custom file hashes as an empty one, header included");
+    require(alfs::core::plan_custom_hash(missing_custom) != empty_custom,
+            "a missing custom file is not the same as no custom file");
+    // A custom path that exists but is no regular file, and a lock that is a
+    // directory, are errors instead of silently hashing as empty.
+    alfs::core::DistroConfig directory_custom = config;
+    directory_custom.custom_file = custom_directory.string();
+    require(error_of([&] { static_cast<void>(alfs::core::plan_custom_hash(directory_custom)); })
+                    .find("cannot be read") != std::string::npos,
+            "a directory as the custom file cannot be hashed");
+    std::filesystem::create_directories(alfs::core::custom_lock_path(custom_file));
+    require(error_of([&] { static_cast<void>(alfs::core::plan_custom_hash(with_custom)); })
+                    .find("cannot be read") != std::string::npos,
+            "a directory as the custom lock cannot be hashed");
+    std::filesystem::remove_all(alfs::core::custom_lock_path(custom_file));
+    std::filesystem::remove_all(custom_directory);
 
     const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-rules");
     const std::filesystem::path rules = directory / "rules.toml";
@@ -144,12 +213,134 @@ void test_freshness()
     require(freshness.reasons.back() == "lfs book checkout is gone",
             "a book checkout that is gone is a stale reason");
 
+    // The custom packages file and its lock are named when only they changed.
+    const std::filesystem::path custom_plan_dir = directory / "custom-plan";
+    const std::filesystem::path custom_file = directory / "custom.toml";
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    alfs::core::DistroConfig custom_config;
+    custom_config.custom_file = custom_file.string();
+    alfs::core::BuildPlan custom_plan;
+    custom_plan.book_revisions = books;
+    custom_plan.config_hash = alfs::core::plan_config_hash(custom_config);
+    custom_plan.distro_hash = alfs::core::plan_distro_hash(custom_config);
+    custom_plan.custom_hash = alfs::core::plan_custom_hash(custom_config);
+    custom_plan.rule_files = {rules.string()};
+    custom_plan.rules_hash = alfs::core::plan_rules_hash({rules});
+    alfs::core::save_build_plan(custom_plan, custom_plan_dir);
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.state == PlanState::Fresh && freshness.reasons.empty(),
+            "a plan over a custom packages file is fresh");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "the custom packages changed",
+            "a changed custom packages file is named as such");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    custom_config.init_system = "sysvinit";
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "distro.toml changed",
+            "a changed distro.toml alone is named as such");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(custom_plan_dir, custom_config, books);
+    require(freshness.reasons.size() == 2 && freshness.reasons[0] == "distro.toml changed" &&
+                freshness.reasons[1] == "the custom packages changed",
+            "a change of both names both");
+    // A plan without the separate hashes keeps the old wording.
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n");
+    custom_config.init_system = "systemd";
+    alfs::core::BuildPlan old_plan;
+    old_plan.book_revisions = books;
+    old_plan.config_hash = alfs::core::plan_config_hash(custom_config);
+    old_plan.rule_files = {rules.string()};
+    old_plan.rules_hash = alfs::core::plan_rules_hash({rules});
+    alfs::core::save_build_plan(old_plan, directory / "old-plan");
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(directory / "old-plan", custom_config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "distro.toml changed",
+            "an old plan keeps the old wording");
+
     write_file(plan_dir / "manifest.json", "{ not json");
     freshness = alfs::core::check_plan_freshness(plan_dir, config, books);
     require(freshness.state == PlanState::Unreadable && !freshness.reasons.empty(),
             "a damaged manifest makes the plan unreadable, with a reason");
     std::filesystem::remove_all(directory);
 }
+
+/// @brief Checks stale attribution for lock-only edits, a moved custom file, and partial hashes.
+///
+/// @details The lock is the input `custom-update` edits in the normal workflow, so a
+/// lock-only change must be named as a custom change. A plan whose manifest lacks one
+/// of the separate hashes must fall back to `config_hash` and be stale, never fresh,
+/// when the custom packages moved.
+/// @throws std::runtime_error If a check fails.
+void test_custom_freshness()
+{
+    const std::filesystem::path directory = scratch_directory("alfs-test-plan-inputs-lock");
+    const std::filesystem::path rules = directory / "rules.toml";
+    write_file(rules, "a = 1\n");
+    const std::map<std::string, std::string> books = {{"lfs", std::string(40, 'a')}};
+    const std::filesystem::path custom_file = directory / "custom.toml";
+    const std::filesystem::path lock_file = alfs::core::custom_lock_path(custom_file);
+    const std::string recipes = "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n";
+    write_file(custom_file, recipes);
+    write_file(lock_file, "release = \"1.0\"\n");
+    alfs::core::DistroConfig config;
+    config.custom_file = custom_file.string();
+    const auto saved_plan =
+        [&](const std::filesystem::path &plan_dir, bool with_distro, bool with_custom)
+    {
+        alfs::core::BuildPlan plan;
+        plan.book_revisions = books;
+        plan.config_hash = alfs::core::plan_config_hash(config);
+        if (with_distro)
+            plan.distro_hash = alfs::core::plan_distro_hash(config);
+        if (with_custom)
+            plan.custom_hash = alfs::core::plan_custom_hash(config);
+        plan.rule_files = {rules.string()};
+        plan.rules_hash = alfs::core::plan_rules_hash({rules});
+        alfs::core::save_build_plan(plan, plan_dir);
+    };
+    saved_plan(directory / "plan", true, true);
+    alfs::core::PlanFreshness freshness =
+        alfs::core::check_plan_freshness(directory / "plan", config, books);
+    require(freshness.state == PlanState::Fresh, "a plan with a lock is fresh");
+
+    // Only the lock moved (what `custom-update` writes): a custom change, alone.
+    write_file(lock_file, "release = \"1.1\"\n");
+    freshness = alfs::core::check_plan_freshness(directory / "plan", config, books);
+    require(freshness.reasons.size() == 1 && freshness.reasons[0] == "the custom packages changed",
+            "a changed lock alone is named as a custom change");
+    write_file(lock_file, "release = \"1.0\"\n");
+
+    // The same recipes at another path: the inputs are unchanged, so still fresh.
+    const std::filesystem::path moved_file = directory / "elsewhere" / "custom.toml";
+    std::filesystem::create_directories(moved_file.parent_path());
+    write_file(moved_file, recipes);
+    write_file(alfs::core::custom_lock_path(moved_file), "release = \"1.0\"\n");
+    alfs::core::DistroConfig moved_config = config;
+    moved_config.custom_file = moved_file.string();
+    freshness = alfs::core::check_plan_freshness(directory / "plan", moved_config, books);
+    require(freshness.state == PlanState::Fresh,
+            "the same custom packages at another path keep the plan fresh");
+
+    // A manifest without custom_hash falls back to config_hash: stale, not fresh.
+    saved_plan(directory / "partial-plan", true, false);
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(directory / "partial-plan", config, books);
+    require(freshness.state == PlanState::Stale && freshness.reasons.size() == 1 &&
+                freshness.reasons[0] == "distro.toml changed",
+            "a plan without custom_hash is stale when the custom packages change");
+
+    // A manifest with custom_hash alone keeps the combined wording.
+    write_file(custom_file, recipes);
+    saved_plan(directory / "custom-only-plan", false, true);
+    write_file(custom_file, "[[package]]\nid = \"tool\"\ncommands = [\"make all\"]\n");
+    freshness = alfs::core::check_plan_freshness(directory / "custom-only-plan", config, books);
+    require(freshness.reasons.size() == 1 &&
+                freshness.reasons[0] == "distro.toml or the custom packages changed",
+            "a plan with custom_hash alone names a custom change combined");
+    std::filesystem::remove_all(directory);
+}
+
 /// @brief Checks that shipped rules are found outside the source tree and a missing one fails.
 /// @throws std::runtime_error If a check fails.
 void test_rules_location()
@@ -244,6 +435,7 @@ int main(int argc, char **argv)
     cases.run("to_toml", test_to_toml);
     cases.run("hashes", test_hashes);
     cases.run("freshness", test_freshness);
+    cases.run("custom_freshness", test_custom_freshness);
     cases.run("rules_location", test_rules_location);
     cases.run("rules_outside_build_tree", test_rules_outside_build_tree);
     return cases.finish();

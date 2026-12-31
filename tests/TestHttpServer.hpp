@@ -135,6 +135,13 @@ public:
     /// @throws None.
     [[nodiscard]] const std::vector<std::string> &user_agents() const { return user_agents_; }
 
+    /// @brief Returns the Authorization header values observed by the server.
+    ///
+    /// @return One entry per request, in request order; empty where the request
+    ///         carried no Authorization header. Valid to inspect after joining.
+    /// @throws None.
+    [[nodiscard]] const std::vector<std::string> &authorizations() const { return authorizations_; }
+
     /// @brief Waits for every scripted request and rethrows any server-side failure.
     ///
     /// @throws std::runtime_error If an expected request or response fails.
@@ -204,6 +211,20 @@ private:
                     const std::size_t value_start = user_agent_start + kUserAgentHeader.size();
                     const std::size_t value_end = request.find("\r\n", value_start);
                     user_agents_.push_back(request.substr(value_start, value_end - value_start));
+                    constexpr std::string_view kAuthorizationHeader = "Authorization: ";
+                    const std::size_t authorization_start = request.find(kAuthorizationHeader);
+                    if (authorization_start == std::string::npos)
+                    {
+                        authorizations_.emplace_back();
+                    }
+                    else
+                    {
+                        const std::size_t auth_start =
+                            authorization_start + kAuthorizationHeader.size();
+                        const std::size_t auth_end = request.find("\r\n", auth_start);
+                        authorizations_.push_back(
+                            request.substr(auth_start, auth_end - auth_start));
+                    }
 
                     const std::string_view body = response.body;
                     const std::string headers =
@@ -250,6 +271,7 @@ private:
     std::vector<ScriptedResponse> responses_;
     std::thread worker_;
     std::vector<std::string> user_agents_;
+    std::vector<std::string> authorizations_;
     std::vector<std::string> paths_;
     std::vector<std::string> methods_;
     std::exception_ptr server_error_;

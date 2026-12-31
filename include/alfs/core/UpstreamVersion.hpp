@@ -86,8 +86,8 @@ version_from_filename(std::string_view filename, const std::vector<std::string> 
 /// @brief Returns the source archive suffix a file name ends with.
 ///
 /// @details Known suffixes are `.tar.xz`, `.tar.zst`, `.tar.bz2`, `.tar.lz`,
-/// `.tar.lzma`, `.tar.gz`, `.txz`, `.tbz2`, `.tgz`, and `.zip`, compared without
-/// regard to case.
+/// `.tar.lzma`, `.tar.gz`, `.txz`, `.tbz2`, `.tgz`, `.zip`, and `.tar`, compared
+/// without regard to case.
 ///
 /// @param filename File name.
 /// @return The suffix as written in @p filename, or an empty view.
@@ -107,10 +107,34 @@ version_from_filename(std::string_view filename, const std::vector<std::string> 
 ///
 /// @param suffix Suffix from source_archive_suffix().
 /// @return 0 for `.tar.xz` (preferred), growing for `.tar.zst`, `.tar.bz2`, `.tar.lz`,
-///         `.tar.lzma`, `.txz`, `.tbz2`, `.tar.gz`, `.tgz`, and `.zip`; a large number
-///         for anything else.
+///         `.tar.lzma`, `.txz`, `.tbz2`, `.tar.gz`, `.tgz`, `.zip`, and `.tar`; a large
+///         number for anything else.
 /// @throws None.
 [[nodiscard]] int source_archive_rank(std::string_view suffix);
+
+/// @brief Tells whether a name is nothing but an archive suffix, case ignored.
+///
+/// @details Such a name (`.tar.xz`) is an ending, not a file name for the sources
+/// directory; `source_archive_suffix()` cannot see it, because it requires a stem.
+///
+/// @param filename Candidate file name.
+/// @return True for exactly one of the archive suffixes.
+/// @throws None.
+[[nodiscard]] bool is_bare_archive_suffix(std::string_view filename);
+
+/// @brief Tells whether a name is safe as a single file name in the sources directory.
+///
+/// @details The one predicate every layer uses: a name that is only an archive suffix
+/// (is_bare_archive_suffix()) has no stem, so its tree would be the sources directory
+/// itself. The recipe reader refuses such a name when the file is read, and the
+/// runner (`runner::is_safe_source_filename()`, an alias of this predicate) refuses
+/// it again before a build, so the two checks agree by construction.
+///
+/// @param filename Candidate file name.
+/// @return False for an empty name, `.`, a name containing `..`, `/`, `\\`, or a NUL
+///         byte, and for a name that is only an archive suffix.
+/// @throws None.
+[[nodiscard]] bool is_safe_source_filename(std::string_view filename);
 
 /// @brief Reads the version out of a tag or file name with a user's pattern.
 ///

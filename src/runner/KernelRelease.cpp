@@ -58,9 +58,10 @@ core::KernelLock resolve_kernel_lock(std::string_view request, const TextFetcher
     return lock;
 }
 
-TextFetcher http_text_fetcher(long connect_timeout_seconds, int retries)
+TextFetcher http_text_fetcher(long connect_timeout_seconds, int retries,
+                              const std::string &github_api_base)
 {
-    return [connect_timeout_seconds, retries](const std::string &url)
+    return [connect_timeout_seconds, retries, github_api_base](const std::string &url)
     {
         // A private directory, so nobody can plant a symlink at the download path.
         std::string directory_template =
@@ -72,6 +73,7 @@ TextFetcher http_text_fetcher(long connect_timeout_seconds, int retries)
         HttpDownloadOptions options;
         options.connect_timeout_seconds = connect_timeout_seconds;
         options.retries = retries;
+        options.github_api_base = github_api_base;
         const HttpDownloadResult result = http_download(url, file, options);
         std::string body;
         if (result.ok)

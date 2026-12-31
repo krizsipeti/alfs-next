@@ -263,6 +263,110 @@ source = { type = "github", repo = "example/hello", series = "2" }
                   "Custom package 'hello' appears twice", "a tracked ID twice");
 }
 
+/// @brief Checks that a package ID may appear only once, tracked or not.
+/// @throws std::runtime_error If a repeated ID is accepted.
+void test_duplicate_ids()
+{
+    const alfs::test::TempDir dir("alfs-custom-duplicate");
+    const fs::path file = dir.path() / "custom.toml";
+    write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
+                     "[[package]]\nid = \"tool\"\ncommands = [\"make install\"]\n");
+    require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); },
+                  "appears twice", "the same ID twice without sources");
+    require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); },
+                  "(lines 1 and 5)", "the duplicate ID error names both entries' lines");
+    write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
+                     "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n"
+                     "source = { type = \"github\", repo = \"example/hello\" }\n");
+    require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); },
+                  "appears twice", "the same ID twice, the second one tracked");
+}
+
+/// @brief Checks that the `[[package.artifacts]]` of a recipe are validated when it is read.
+/// @throws std::runtime_error If an invalid artifact is accepted or a valid one refused.
+void test_artifact_errors()
+{
+    const alfs::test::TempDir dir("alfs-custom-artifacts");
+    const fs::path file = dir.path() / "custom.toml";
+    const std::string sha256 = std::string(64, 'a');
+    const std::string md5 = std::string(32, 'b');
+    const auto check =
+        [&](const std::string &artifact, const std::string &expected, const std::string &label)
+    {
+        write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
+                         "[[package.artifacts]]\n" +
+                             artifact);
+        require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); }, expected,
+                      label);
+    };
+    check("url = \"https://example.test/f.tar.xz\"\n",
+          "cannot name a file in the sources directory", "no filename");
+    check("filename = \"sub/f.tar.xz\"\n", "cannot name a file in the sources directory",
+          "a filename with a slash");
+    check("filename = \"../f.tar.xz\"\n", "cannot name a file in the sources directory",
+          "a filename with ..");
+    check("filename = \".tar.xz\"\n", "cannot name a file in the sources directory",
+          "a bare archive suffix");
+    check("filename = \"f.patch\"\nurl = \"example.test/f.patch\"",
+          "is not an http://, https://, or ftp:// address", "a URL without a scheme");
+    check("filename = \"f.patch\"\nhash_algo = \"sha1\"\nchecksum = \"" + std::string(40, 'c') +
+              "\"",
+          "is not sha256 or md5", "an unknown algorithm");
+    check("filename = \"f.patch\"\nhash_algo = \"sha256\"\nchecksum = \"abc\"",
+          "must be 64 hexadecimal characters", "a short checksum");
+    check("filename = \"f.patch\"\nhash_algo = \"md5\"\nchecksum = \"" + sha256 + "\"",
+          "must be 32 hexadecimal characters", "a checksum of the other algorithm");
+    check("filename = \"f.patch\"\nhash_algo = \"sha256\"",
+          "names a 'hash_algo' without a checksum", "an algorithm without a checksum");
+    check("filename = \".tbz2\"", "cannot name a file in the sources directory", "a bare .tbz2");
+    check("filename = \".tar.lzma\"", "cannot name a file in the sources directory",
+          "a bare .tar.lzma");
+    check("filename = \".\"", "cannot name a file in the sources directory", "a dot filename");
+    check("filename = \"f.patch\"\nurl = \"http://\"",
+          "is not an http://, https://, or ftp:// address", "a URL with no host");
+    check("filename = \"f.patch\"\nurl = \"http:///f.patch\"",
+          "is not an http://, https://, or ftp:// address", "a URL with an empty host");
+    check("filename = \"f.patch\"\nurl = \"https://exa mple.test/f.patch\"",
+          "is not an http://, https://, or ftp:// address", "a URL with a space in the host");
+    check("filename = \"f.patch\"\nchecksum = \"" + sha256 + "\"",
+          "names a 'checksum' without a 'hash_algo'", "a checksum without an algorithm");
+    check("filename = \"f.patch\"\nhash_algo = \"sha256\"\nchecksum = \"" + std::string(64, 'g') +
+              "\"",
+          "must be 64 hexadecimal characters", "a sha256 of the right length but not hex");
+    check("filename = \"f.patch\"\nhash_algo = \"md5\"\nchecksum = \"" + std::string(31, 'b') +
+              "z\"",
+          "must be 32 hexadecimal characters", "an md5 whose last character is not hex");
+    // Valid artifacts read as before: either algorithm (in any case, with an uppercase
+    // digest), a checksum-less hand-placed file, a URL whose scheme is uppercase (the
+    // downloader accepts it), and a repeated file name (a second mirror of one file).
+    write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
+                     "[[package.artifacts]]\nurl = \"https://example.test/f.tar.xz\"\n"
+                     "filename = \"f.tar.xz\"\nhash_algo = \"sha256\"\nchecksum = \"" +
+                         sha256 +
+                         "\"\n\n[[package.artifacts]]\nfilename = \"fix.patch\"\n"
+                         "url = \"ftp://example.test/fix.patch\"\nhash_algo = \"md5\"\n"
+                         "checksum = \"" +
+                         md5 +
+                         "\"\n\n[[package.artifacts]]\nfilename = \"upper.tar.xz\"\n"
+                         "url = \"HTTPS://EXAMPLE.TEST/upper.tar.xz\"\n"
+                         "hash_algo = \"SHA256\"\nchecksum = \"" +
+                         std::string(64, 'A') +
+                         "\"\n\n[[package.artifacts]]\nfilename = \"fix.patch\"\n"
+                         "url = \"https://example.test/fix.patch\"\nhash_algo = \"md5\"\n"
+                         "checksum = \"" +
+                         md5 + "\"\n\n[[package.artifacts]]\nfilename = \"hand.patch\"\n");
+    const std::vector<alfs::core::CustomRecipe> recipes = alfs::core::read_custom_recipes(file);
+    require(recipes.size() == 1 && recipes.front().artifacts.size() == 5 &&
+                recipes.front().artifacts.at(2).filename == "upper.tar.xz" &&
+                recipes.front().artifacts.at(2).url.starts_with("HTTPS://") &&
+                recipes.front().artifacts.at(4).filename == "hand.patch" &&
+                recipes.front().artifacts.at(4).checksum.empty() &&
+                recipes.front().artifacts.at(4).hash_algo.empty() &&
+                recipes.front().artifacts.at(1).filename ==
+                    recipes.front().artifacts.at(3).filename,
+            "valid artifacts read as before, a repeated file name included");
+}
+
 /// @brief Checks that a lock is written and read back unchanged.
 /// @throws std::runtime_error If a field changes on the way.
 void test_lock_round_trip()
@@ -476,6 +580,8 @@ int main(int argc, char **argv)
     cases.run("source_tables", test_source_tables);
     cases.run("source_errors", test_source_errors);
     cases.run("tracked_recipe_errors", test_tracked_recipe_errors);
+    cases.run("duplicate_ids", test_duplicate_ids);
+    cases.run("artifact_errors", test_artifact_errors);
     cases.run("lock_round_trip", test_lock_round_trip);
     cases.run("lock_errors", test_lock_errors);
     cases.run("loader_uses_lock", test_loader_uses_lock);

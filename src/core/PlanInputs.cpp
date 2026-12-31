@@ -58,6 +58,22 @@ std::string read_file(const std::filesystem::path &path)
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+/// @brief Reads a whole file that must be readable.
+/// @param path File to read.
+/// @param what What the file is, for the message.
+/// @return Content.
+/// @throws std::runtime_error If the file cannot be read.
+std::string read_file_or_throw(const std::filesystem::path &path, const std::string &what)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        throw std::runtime_error(what + " cannot be read: " + path.string());
+    std::string content{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (input.bad())
+        throw std::runtime_error(what + " cannot be read: " + path.string());
+    return content;
+}
+
 /// @brief Lists the book revision changes between a plan and the checkouts.
 /// @param recorded Revisions stored in the plan.
 /// @param current Revisions of the checkouts now.
@@ -194,7 +210,55 @@ std::vector<std::filesystem::path> rules_candidates(const std::string &path)
 #endif
     return candidates;
 }
+
+/// @brief The custom part of the plan configuration hash: the recipes and their lock.
+/// @param config Configuration whose `[books].custom_file` is hashed.
+/// @return The text hashed for the custom packages; empty without a custom file.
+/// @throws std::runtime_error If the custom file or its lock exists but cannot be read.
+///
+/// @details A missing custom file contributes only its header line, exactly as the
+/// hashing did before the file and its lock were hashed separately, so a plan made
+/// when the file was already missing keeps its hash; `plan` itself fails on a missing
+/// file when it reads the recipes. A path that exists but is not a regular file (a
+/// directory, say) is an error rather than silently hashing as empty.
+std::string custom_input_text(const DistroConfig &config)
+{
+    if (config.custom_file.empty())
+        return {};
+    std::string text = "\n# custom_file\n";
+    std::error_code error;
+    if (std::filesystem::exists(config.custom_file, error))
+    {
+        if (!std::filesystem::is_regular_file(config.custom_file, error))
+            throw std::runtime_error("the custom packages file cannot be read: " +
+                                     config.custom_file);
+        text += read_file_or_throw(config.custom_file, "the custom packages file");
+    }
+    // A new release from `custom-update` changes the plan without a change of the recipes.
+    // Without a lock the text stays as before, so existing plans keep their hash.
+    const std::filesystem::path lock = custom_lock_path(config.custom_file);
+    error.clear();
+    if (std::filesystem::exists(lock, error))
+    {
+        if (!std::filesystem::is_regular_file(lock, error))
+            throw std::runtime_error("the custom packages lock cannot be read: " + lock.string());
+        text += "\n# custom_lock\n" + read_file_or_throw(lock, "the custom packages lock");
+    }
+    return text;
+}
 } // namespace
+
+std::string plan_custom_hash(const DistroConfig &config)
+{
+    return sha256_hex(custom_input_text(config));
+}
+
+std::string plan_distro_hash(const DistroConfig &config)
+{
+    DistroConfig without_custom = config;
+    without_custom.custom_file.clear();
+    return plan_config_hash(without_custom);
+}
 
 std::string plan_config_hash(const DistroConfig &config)
 {
@@ -218,16 +282,7 @@ std::string plan_config_hash(const DistroConfig &config)
         user = std::move(kept);
     }
     std::string text = relevant.to_toml();
-    if (!config.custom_file.empty())
-    {
-        text += "\n# custom_file\n" + read_file(config.custom_file);
-        // A new release from `custom-update` changes the plan without a change of the recipes.
-        // Without a lock the text stays as before, so existing plans keep their hash.
-        const std::filesystem::path lock = custom_lock_path(config.custom_file);
-        std::error_code missing;
-        if (std::filesystem::is_regular_file(lock, missing))
-            text += "\n# custom_lock\n" + read_file(lock);
-    }
+    text += custom_input_text(config);
     for (const std::string &overlay : config.blfs_overlay)
         text += overlay_text(overlay);
     if (config.kernel_version != "book")
@@ -301,12 +356,39 @@ PlanFreshness check_plan_freshness(const std::filesystem::path &plan_dir,
         freshness.estimated_sbu = plan.total_estimated_sbu();
         freshness.estimated_disk_mb = plan.total_estimated_disk_mb();
         freshness.warnings = plan.warnings;
-        if (plan.config_hash.empty())
+        if (plan.config_hash.empty() && plan.distro_hash.empty())
         {
             freshness.state = PlanState::Untracked;
             return freshness;
         }
-        if (plan.config_hash != plan_config_hash(config))
+        // Each current hash is computed once, so every reason below describes the
+        // same snapshot of the inputs. A plan that recorded the distro and custom
+        // hashes separately names each change. Anything else (an older plan that
+        // hashed the custom packages into config_hash, or a manifest missing one
+        // of the separate hashes) falls back to config_hash, which every plan
+        // writer records: a custom-only change is then stale with the combined
+        // wording instead of passing as fresh.
+        const bool has_separate = !plan.distro_hash.empty() && !plan.custom_hash.empty();
+        const bool custom_differs =
+            !plan.custom_hash.empty() && plan.custom_hash != plan_custom_hash(config);
+        if (has_separate)
+        {
+            if (plan.distro_hash != plan_distro_hash(config))
+                freshness.reasons.emplace_back("distro.toml changed");
+            if (custom_differs)
+                freshness.reasons.emplace_back("the custom packages changed");
+        }
+        else if (!plan.config_hash.empty())
+        {
+            if (plan.config_hash != plan_config_hash(config))
+            {
+                if (custom_differs)
+                    freshness.reasons.emplace_back("distro.toml or the custom packages changed");
+                else
+                    freshness.reasons.emplace_back("distro.toml changed");
+            }
+        }
+        else if (plan.distro_hash != plan_distro_hash(config))
         {
             freshness.reasons.emplace_back("distro.toml changed");
         }

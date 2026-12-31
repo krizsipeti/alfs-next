@@ -60,8 +60,16 @@ them as options. `plan`, `menu`, and
 records the commit of each book in `book_revisions` (also written to
 `ALFS-BUILD.json`). The plan manifest also records `config_hash` (SHA-256 of
 the settings `plan` used, without the `[image]` table, plus the `custom_file`
-content, its lock of upstream releases (see [Custom packages](custom-packages.md)), and the `blfs_overlay` pages), `rule_files`, and `rules_hash` (their paths and contents), so the
-menu can tell when a saved plan no longer matches its inputs:
+content, its lock of upstream releases (see [Custom packages](custom-packages.md)), and the `blfs_overlay` pages), `distro_hash` (the same hash with the
+`custom_file` setting and its content left out; the `blfs_overlay` pages and the
+kernel lock input still count as part of it, so editing those is reported as
+`distro.toml changed`), `custom_hash` (the custom
+packages file and its lock alone), `rule_files`, and `rules_hash` (their paths and contents), so the
+menu can tell when a saved plan no longer matches its inputs — and name
+separately whether `distro.toml` or the custom packages changed. Plans saved
+by older alfs-next releases record only `config_hash` and keep the older
+wording: a change of the custom packages alone, or of both together, is named
+as a change of `distro.toml`:
 
 ```toml
 [books]

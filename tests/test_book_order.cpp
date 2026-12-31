@@ -1806,7 +1806,7 @@ commands = ["make install"]
 url = "https://example.test/my-tool-1.0.0.tar.xz"
 filename = "my-tool-1.0.0.tar.xz"
 hash_algo = "sha256"
-checksum = "0123456789abcdef"
+checksum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )";
     }
     const auto custom_nodes = alfs::parser::BookLoader::load_custom_packages(custom_toml);

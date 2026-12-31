@@ -1,8 +1,9 @@
 #include "alfs/core/UpstreamVersion.hpp"
 
+#include "alfs/core/AsciiText.hpp"
+
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <regex>
 #include <string>
@@ -19,9 +20,13 @@ namespace
 constexpr std::size_t kMaxVersionLength = 64;
 
 /// @brief Source archive suffixes, in the order source_archive_rank() prefers them.
-constexpr std::array<std::string_view, 10> kArchiveSuffixes = {
-    ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.lz", ".tar.lzma",
-    ".txz",    ".tbz2",    ".tar.gz",  ".tgz",    ".zip"};
+///
+/// @details This is the one canonical list: is_safe_source_filename() refuses a name
+/// that is only one of these endings, and the recipe check and the executor both use
+/// that predicate, so they cannot disagree about a bare suffix.
+constexpr std::array<std::string_view, 11> kArchiveSuffixes = {
+    ".tar.xz", ".tar.zst", ".tar.bz2", ".tar.lz", ".tar.lzma", ".txz",
+    ".tbz2",   ".tar.gz",  ".tgz",     ".zip",    ".tar"};
 
 /// @brief Prefixes of release tags skipped before the version.
 constexpr std::array<std::string_view, 8> kTagPrefixes = {
@@ -36,31 +41,13 @@ struct VersionToken
     bool numeric = false;
 };
 
-/// @brief Tells whether a character is an ASCII digit.
+/// @brief Tells whether a character is ASCII white space, whatever the locale.
 /// @param ch Character.
-/// @return True for `0`-`9`.
+/// @return True for space, tab, newline, carriage return, vertical tab, and form feed.
 /// @throws None.
-bool is_digit(char ch)
+bool is_ascii_space(char ch)
 {
-    return std::isdigit(static_cast<unsigned char>(ch)) != 0;
-}
-
-/// @brief Tells whether a character is an ASCII letter.
-/// @param ch Character.
-/// @return True for `a`-`z` and `A`-`Z`.
-/// @throws None.
-bool is_letter(char ch)
-{
-    return std::isalpha(static_cast<unsigned char>(ch)) != 0;
-}
-
-/// @brief Lowers the case of an ASCII character.
-/// @param ch Character.
-/// @return The lower-case letter, or @p ch unchanged.
-/// @throws None.
-char lower(char ch)
-{
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\v' || ch == '\f';
 }
 
 /// @brief Tells whether a text starts with a prefix, without regard to case.
@@ -71,8 +58,8 @@ char lower(char ch)
 bool starts_with_nocase(std::string_view text, std::string_view prefix)
 {
     return text.size() >= prefix.size() &&
-           std::ranges::equal(text.substr(0, prefix.size()), prefix,
-                              [](char left, char right) { return lower(left) == lower(right); });
+           std::ranges::equal(text.substr(0, prefix.size()), prefix, [](char left, char right)
+                              { return ascii_lower_char(left) == ascii_lower_char(right); });
 }
 
 /// @brief Tells whether a text ends with a suffix, without regard to case.
@@ -84,7 +71,8 @@ bool ends_with_nocase(std::string_view text, std::string_view suffix)
 {
     return text.size() >= suffix.size() &&
            std::ranges::equal(text.substr(text.size() - suffix.size()), suffix,
-                              [](char left, char right) { return lower(left) == lower(right); });
+                              [](char left, char right)
+                              { return ascii_lower_char(left) == ascii_lower_char(right); });
 }
 
 /// @brief Splits a version into runs of digits and runs of letters.
@@ -98,18 +86,18 @@ std::vector<VersionToken> version_tokens(std::string_view version)
     while (index < version.size())
     {
         const char ch = version[index];
-        if (!is_digit(ch) && !is_letter(ch))
+        if (!is_ascii_digit(ch) && !is_ascii_alpha(ch))
         {
             ++index;
             continue;
         }
-        const bool numeric = is_digit(ch);
+        const bool numeric = is_ascii_digit(ch);
         VersionToken token;
         token.numeric = numeric;
         while (index < version.size() &&
-               (numeric ? is_digit(version[index]) : is_letter(version[index])))
+               (numeric ? is_ascii_digit(version[index]) : is_ascii_alpha(version[index])))
         {
-            token.text.push_back(lower(version[index]));
+            token.text.push_back(ascii_lower_char(version[index]));
             ++index;
         }
         if (numeric)
@@ -203,7 +191,7 @@ std::string_view strip_package_name(std::string_view text, const std::vector<std
 /// @throws None.
 std::string_view strip_v(std::string_view text)
 {
-    if (text.size() > 1 && (text.front() == 'v' || text.front() == 'V') && is_digit(text[1]))
+    if (text.size() > 1 && (text.front() == 'v' || text.front() == 'V') && is_ascii_digit(text[1]))
         return text.substr(1);
     return text;
 }
@@ -213,13 +201,13 @@ bool is_valid_upstream_version(std::string_view version)
 {
     if (version.empty() || version.size() > kMaxVersionLength)
         return false;
-    if (!is_digit(version.front()) && !is_letter(version.front()))
+    if (!is_ascii_digit(version.front()) && !is_ascii_alpha(version.front()))
         return false;
     return std::ranges::all_of(version,
                                [](char ch)
                                {
-                                   return is_digit(ch) || is_letter(ch) || ch == '.' || ch == '_' ||
-                                          ch == '+' || ch == '~' || ch == '-';
+                                   return is_ascii_digit(ch) || is_ascii_alpha(ch) || ch == '.' ||
+                                          ch == '_' || ch == '+' || ch == '~' || ch == '-';
                                });
 }
 
@@ -282,7 +270,7 @@ std::optional<std::string> version_from_tag(std::string_view tag,
         }
     }
     rest = strip_v(rest);
-    if (rest.empty() || !is_digit(rest.front()))
+    if (rest.empty() || !is_ascii_digit(rest.front()))
         return std::nullopt;
     std::string version(rest);
     if (version.find('.') == std::string::npos)
@@ -303,7 +291,7 @@ std::optional<std::string> version_from_filename(std::string_view filename,
     if (after_name.size() == stem.size())
         return std::nullopt;
     const std::string_view rest = strip_v(after_name);
-    if (rest.empty() || !is_digit(rest.front()) || !is_valid_upstream_version(rest))
+    if (rest.empty() || !is_ascii_digit(rest.front()) || !is_valid_upstream_version(rest))
         return std::nullopt;
     return std::string(rest);
 }
@@ -323,16 +311,16 @@ std::string_view versionless_name(std::string_view name)
     std::size_t end = name.size();
     for (std::size_t index = 1; index + 1 < name.size(); ++index)
     {
-        if ((name[index] == '-' || name[index] == '_') && is_digit(name[index + 1]))
+        if ((name[index] == '-' || name[index] == '_') && is_ascii_digit(name[index + 1]))
         {
             end = index;
             break;
         }
     }
     name = name.substr(0, end);
-    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front())) != 0)
+    while (!name.empty() && is_ascii_space(name.front()))
         name.remove_prefix(1);
-    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back())) != 0)
+    while (!name.empty() && is_ascii_space(name.back()))
         name.remove_suffix(1);
     return name;
 }
@@ -346,6 +334,20 @@ int source_archive_rank(std::string_view suffix)
             return static_cast<int>(index);
     }
     return static_cast<int>(kArchiveSuffixes.size()) + 1;
+}
+
+bool is_bare_archive_suffix(std::string_view filename)
+{
+    return !filename.empty() &&
+           source_archive_rank(filename) < static_cast<int>(kArchiveSuffixes.size());
+}
+
+bool is_safe_source_filename(std::string_view filename)
+{
+    return !filename.empty() && filename != "." && filename.find("..") == std::string_view::npos &&
+           filename.find('/') == std::string_view::npos &&
+           filename.find('\\') == std::string_view::npos &&
+           filename.find('\0') == std::string_view::npos && !is_bare_archive_suffix(filename);
 }
 
 std::optional<std::string> version_from_pattern(std::string_view text, std::string_view pattern)

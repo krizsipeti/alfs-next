@@ -34,11 +34,12 @@ using ArtifactGroups = std::map<std::string, ArtifactGroup>;
 /// @brief Tells whether an artifact file name is safe as a source file name: a single
 ///        path component that is more than an archive suffix.
 ///
-/// @details A name that is only an archive suffix (`.zip`, `.TAR.GZ`, see
-/// is_bare_archive_suffix()) has an empty archive_stem(), so its tree would be the
-/// sources directory itself: extracting an archive without a single top directory
-/// first empties that directory, the archive included, and a finished package
-/// removes its tree.
+/// @details An alias of core::is_safe_source_filename(), so the check a recipe gets
+/// when its file is read and the check before a build cannot disagree. A name that
+/// is only an archive suffix (`.zip`, `.TAR.GZ`, see core::is_bare_archive_suffix())
+/// has an empty archive_stem(), so its tree would be the sources directory itself:
+/// extracting an archive without a single top directory first empties that
+/// directory, the archive included, and a finished package removes its tree.
 ///
 /// @param filename Name from the plan.
 /// @return False for an empty name, `.`, a name containing `..`, `/`, `\`, or a NUL byte,

@@ -50,11 +50,19 @@ checksum = "..."
 
 A recipe without `[package.source]` works as before: its archive and patches
 are the `[[package.artifacts]]` entries, and `version` is shown as written.
+Those entries are checked when the file is read: the `filename` must be a
+single file name for the sources directory, the `url` (which may be left out
+for a file placed there by hand) must be an `http://`, `https://`, or `ftp://`
+address naming a host (the scheme may be written in any case, as the downloader
+accepts it), and a `checksum` needs `hash_algo = "sha256"` or `"md5"` with a
+checksum of the matching length and hexadecimal characters. Two entries may
+name the same file as mirrors of it; they belong to that one file in the
+sources directory.
 
 A recipe has either `commands` or `build` (below). The `id` is made of
 letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit, and
 a key the format does not know is an error, so a typing mistake never goes
-unnoticed.
+unnoticed; an `id` may also appear only once in the file.
 
 ## Build templates
 
@@ -89,7 +97,9 @@ source = { type = "github", repo = "qbittorrent/qBittorrent" }
   (`[build].test_level`) and a failing test does not stop the build, as with
   the books' test commands. With tests off, the build's usual rewrite adds the
   Meson test switches and `-DBUILD_TESTING=OFF` to the configure command, and
-  `meson setup` never downloads subprojects.
+  `meson setup` never downloads subprojects. `test_level = "critical"` runs
+  only the base system's core packages' tests, so a custom package's test step
+  runs with the default `all` (or `--tests`), never with `critical`.
 - A template needs a chroot context (`chroot_root`, the default, or
   `chroot_unprivileged`): it installs into the target's `/usr`.
 - Meson, Ninja, Autotools, pip, and Perl come with the base system; a `cmake`
@@ -110,7 +120,11 @@ each crate an artifact of the package
 the package enters the sandbox. The package's first step unpacks them into
 `vendor/<name>-<version>` with the `.cargo-checksum.json` Cargo checks, and
 appends to `.cargo/config.toml` the source replacement of crates.io by that
-directory; `--locked --offline` then builds without the network.
+directory; `--locked --offline` then builds without the network. That
+checksum file lists no per-file digests (`"files":{}`), which Cargo accepts
+(rust-lang/cargo#11063): the crate archive itself was verified by its
+SHA-256, and Cargo checks the same digest against the file's `package` field
+before building the unpacked files.
 
 A release without `Cargo.lock` (a library crate usually has none), or with a
 crate from a Git repository or another registry, is refused: its crates cannot
@@ -341,8 +355,19 @@ package without its upstream release and print the same hint.
 `git ls-remote` runs with the URL after `--`, without prompts
 (`GIT_TERMINAL_PROMPT=0`), only over Git's file, git, http, and https
 transports, and is stopped after a minute. GitHub answers 60 API requests an
-hour without a token; alfs-next sends none, so a long list of `github` sources
-may need a second run an hour later (`git` sources do not use the API).
+hour without a token; with `GITHUB_TOKEN` (or `GH_TOKEN`, as GitHub Actions
+names it) in the environment, alfs-next sends that token as a bearer token
+with its API requests only — never with a download — which raises the limit.
+Without a token, a long list of `github` sources may need a second run an
+hour later (`git` sources do not use the API).
+
+The token is built only for the API base the release list is read from
+(`https://api.github.com`). libcurl drops an `Authorization` header when a
+redirect leads to another host (since 7.58.0), so following a release asset
+to a CDN or another host never carries the token. A run that points the API
+at a mirror sends the token to that mirror and to no other host. Over plain
+`http://` the token goes only to a loopback mirror, never in cleartext to a
+remote host.
 
 ## Not yet supported
 

@@ -22,8 +22,35 @@ namespace alfs::core
 ///
 /// @param config Configuration `plan` reads.
 /// @return Lowercase hexadecimal SHA-256 digest.
-/// @throws std::runtime_error If the configuration cannot be serialized.
+/// @throws std::runtime_error If the configuration cannot be serialized, or the
+///         custom file or its lock exists but cannot be read.
 [[nodiscard]] std::string plan_config_hash(const DistroConfig &config);
+
+/// @brief Hashes the custom packages file and its lock alone.
+///
+/// @details SHA-256 of the same custom part `plan_config_hash()` appends, so the
+/// plan freshness check can tell a change in the custom packages from one in
+/// `distro.toml` (core::BuildPlan::custom_hash).
+///
+/// @param config Configuration whose `[books].custom_file` is hashed.
+/// @return Lowercase hexadecimal SHA-256 digest; the digest of empty text without
+///         a custom file. A missing custom file contributes only its header line,
+///         exactly as in `plan_config_hash()` before the separate hashes existed.
+/// @throws std::runtime_error If the custom file or its lock exists but cannot be
+///         read, or OpenSSL cannot calculate the digest.
+[[nodiscard]] std::string plan_custom_hash(const DistroConfig &config);
+
+/// @brief Hashes the plan configuration without the custom packages.
+///
+/// @details SHA-256 of the same text `plan_config_hash()` hashes with the
+/// `[books].custom_file` setting cleared, so the plan freshness check can tell a
+/// change in `distro.toml` (and its overlay and kernel inputs) from one in the
+/// custom packages (core::BuildPlan::distro_hash).
+///
+/// @param config Configuration `plan` reads.
+/// @return Lowercase hexadecimal SHA-256 digest.
+/// @throws std::runtime_error If the configuration cannot be serialized.
+[[nodiscard]] std::string plan_distro_hash(const DistroConfig &config);
 
 /// @brief Finds a rules file: as given, else among the rules shipped with alfs-next.
 ///

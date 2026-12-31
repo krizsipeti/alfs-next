@@ -287,7 +287,12 @@ core::CustomRelease download_custom_release(const core::CustomRecipe &recipe,
     release.url = choice.file.url;
     release.filename = filename;
     release.sha256 = file_digest(part, "sha256");
-    release.size = std::filesystem::file_size(part);
+    std::error_code size_error;
+    const auto downloaded = std::filesystem::file_size(part, size_error);
+    if (size_error)
+        throw std::runtime_error("Unable to measure the downloaded " + filename + " of '" +
+                                 recipe.id + "': " + size_error.message());
+    release.size = downloaded;
     release.upstream_checksum = choice.file.checksum;
     release.source_key = core::custom_source_key(core::tracked_source(recipe), recipe.version);
     release.resolved_at = utc_now();
@@ -295,7 +300,11 @@ core::CustomRelease download_custom_release(const core::CustomRecipe &recipe,
         inspect(part);
     if (!source_cache_dir.empty())
     {
-        std::filesystem::create_directories(source_cache_dir);
+        std::error_code create_error;
+        std::filesystem::create_directories(source_cache_dir, create_error);
+        if (create_error && !std::filesystem::is_directory(source_cache_dir))
+            throw std::runtime_error("Unable to create the source cache directory " +
+                                     source_cache_dir.string() + ": " + create_error.message());
         copy_file_atomically(part, source_cache_dir / filename);
     }
     return release;
