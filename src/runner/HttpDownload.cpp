@@ -1,12 +1,12 @@
 #include "alfs/runner/HttpDownload.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/runner/DownloadContent.hpp"
 
 #include <curl/curl.h>
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -285,11 +285,56 @@ long long retry_delay_seconds(int attempt, const Attempt &failed)
 bool is_downloadable_url(std::string_view url, bool allow_file)
 {
     std::string scheme(url.substr(0, std::min<std::size_t>(url.size(), 8)));
-    std::ranges::transform(scheme, scheme.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::ranges::transform(scheme, scheme.begin(), core::ascii_lower_char);
     return scheme.starts_with("http://") || scheme.starts_with("https://") ||
            scheme.starts_with("ftp://") || (allow_file && scheme.starts_with("file://"));
 }
+
+namespace
+{
+
+/// @brief Tells whether a bearer token may be sent to an API base URL.
+///
+/// @details https always; plain http only to a loopback host (the test servers, and
+/// a mirror on the same machine), never in cleartext to a remote host; any other
+/// scheme never.
+/// @param base API base without a trailing `/` (github_authorization() strips it).
+/// @return True when sending a token to @p base cannot leak it in cleartext.
+/// @throws std::bad_alloc If a lowered host cannot be stored.
+bool token_may_be_sent_to(std::string_view base)
+{
+    const std::string lowered =
+        core::ascii_lower(base.substr(0, std::min<std::size_t>(base.size(), 8)));
+    if (lowered.starts_with("https://"))
+        return true;
+    if (!lowered.starts_with("http://"))
+        return false;
+    std::string_view authority = base.substr(7);
+    authority = authority.substr(0, authority.find_first_of("/?#"));
+    std::string_view host = authority;
+    if (host.starts_with("["))
+    {
+        const std::size_t close = host.find(']');
+        host = close == std::string_view::npos ? std::string_view{} : host.substr(0, close + 1);
+    }
+    else if (const std::size_t colon = host.find(':'); colon != std::string_view::npos)
+        host = host.substr(0, colon);
+    const std::string lowered_host = core::ascii_lower(host);
+    return lowered_host == "127.0.0.1" || lowered_host == "localhost" || lowered_host == "::1" ||
+           lowered_host == "[::1]";
+}
+
+/// @brief Tells whether an environment token can be sent as a header value.
+/// @param token Token text.
+/// @return True for non-empty text without white space or control characters (which
+///         would break out of the header line).
+/// @throws None.
+bool usable_token(std::string_view token)
+{
+    return !token.empty() && std::ranges::none_of(token, [](char ch) { return ch <= ' '; });
+}
+
+} // namespace
 
 std::string github_authorization(const std::string &url, const std::string &api_base)
 {
@@ -299,12 +344,17 @@ std::string github_authorization(const std::string &url, const std::string &api_
     std::string base = api_base;
     while (!base.empty() && base.back() == '/')
         base.pop_back();
-    if (base.empty() || !url.starts_with(base + "/"))
+    if (base.empty() || !url.starts_with(base + "/") || !token_may_be_sent_to(base))
         return {};
+#if LIBCURL_VERSION_NUM < 0x073A00
+    // Before 7.58.0 libcurl does not strip an Authorization header when a redirect
+    // leads to another host, so the token must not be attached at all.
+    return {};
+#endif
     for (const char *name : {"GITHUB_TOKEN", "GH_TOKEN"})
     {
         // NOLINTNEXTLINE(concurrency-mt-unsafe): alfs-builder never changes its environment.
-        if (const char *token = std::getenv(name); token != nullptr && *token != '\0')
+        if (const char *token = std::getenv(name); token != nullptr && usable_token(token))
             return "Authorization: Bearer " + std::string(token);
     }
     return {};

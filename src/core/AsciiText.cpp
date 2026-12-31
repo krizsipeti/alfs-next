@@ -11,6 +11,11 @@ bool is_ascii_alnum(char ch)
     return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
 
+bool is_ascii_alpha(char ch)
+{
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
 bool is_ascii_digit(char ch)
 {
     return ch >= '0' && ch <= '9';

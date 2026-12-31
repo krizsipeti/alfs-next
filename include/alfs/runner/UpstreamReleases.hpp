@@ -3,6 +3,7 @@
 #include "alfs/core/CustomLock.hpp"
 #include "alfs/core/CustomRecipe.hpp"
 #include "alfs/runner/FirmwareRefs.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 #include "alfs/runner/KernelRelease.hpp"
 #include "alfs/runner/SourceFetch.hpp"
 
@@ -66,7 +67,7 @@ using GitRefLister = std::function<std::vector<FirmwareRef>(const std::string &u
 struct UpstreamEndpoints
 {
     /// @brief GitHub's REST API.
-    std::string github_api = "https://api.github.com";
+    std::string github_api = kDefaultGithubApiBase;
     /// @brief GitHub's web site, which serves the tag archives.
     std::string github_web = "https://github.com";
     /// @brief SourceForge's web site, which serves the project feeds.

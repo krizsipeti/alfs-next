@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alfs/core/KernelVersion.hpp"
+#include "alfs/runner/HttpDownload.hpp"
 
 #include <functional>
 #include <string>
@@ -32,11 +33,11 @@ using SizeProbe = std::function<long long(const std::string &url)>;
 /// @param connect_timeout_seconds Connection timeout.
 /// @param retries Extra attempts after transient failures.
 /// @param github_api_base Base URL of the GitHub API whose requests carry the token
-///        (github_authorization()); `https://api.github.com` by default.
+///        (github_authorization()); kDefaultGithubApiBase by default.
 /// @return The fetcher.
 /// @throws None.
 [[nodiscard]] TextFetcher
 http_text_fetcher(long connect_timeout_seconds, int retries,
-                  const std::string &github_api_base = "https://api.github.com");
+                  const std::string &github_api_base = kDefaultGithubApiBase);
 
 } // namespace alfs::runner

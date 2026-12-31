@@ -12,6 +12,13 @@ namespace alfs::runner
 /// @throws std::runtime_error If libcurl cannot be initialized.
 void ensure_libcurl_initialized();
 
+/// @brief Default base URL of GitHub's REST API.
+///
+/// @details The one literal every default comes from (`HttpDownloadOptions`,
+/// `http_text_fetcher()`, `UpstreamEndpoints`), so the downloads that may carry
+/// `GITHUB_TOKEN` cannot drift apart from the API the release lists are read from.
+inline constexpr char kDefaultGithubApiBase[] = "https://api.github.com";
+
 /// @brief A failed attempt that http_download() is about to repeat.
 struct DownloadRetry
 {
@@ -51,8 +58,8 @@ struct HttpDownloadOptions
     ///        redirect never leads to one.
     bool allow_file_url = false;
     /// @brief Base URL of the GitHub API whose requests may carry the token
-    ///        (github_authorization()); `https://api.github.com` by default.
-    std::string github_api_base = "https://api.github.com";
+    ///        (github_authorization()); kDefaultGithubApiBase by default.
+    std::string github_api_base = kDefaultGithubApiBase;
     /// @brief Polled during the transfer and the waits; true aborts the download.
     std::function<bool()> should_stop;
     /// @brief Receives the expected total (0 when unknown) and the bytes so far.
@@ -88,19 +95,19 @@ struct HttpDownloadResult
 ///
 /// @details `GITHUB_TOKEN` (or `GH_TOKEN`, as GitHub Actions names it) raises the
 /// API's limit of 60 unauthenticated requests per hour. The header is built only
-/// for URLs under @p api_base (default `https://api.github.com`); libcurl strips it
-/// again when a redirect leads to another host (7.58.0 and newer), so no other
-/// download of alfs-next carries the token.
+/// for URLs under @p api_base (default kDefaultGithubApiBase), only over https
+/// (plain http only to a loopback base, as the tests use), and only with a libcurl
+/// that strips an Authorization header when a redirect leads to another host
+/// (7.58.0 and newer), so no other download of alfs-next carries the token.
 ///
 /// @param url URL about to be requested.
 /// @param api_base Base URL of the GitHub API the request goes to; a trailing `/`
 ///        is ignored.
-/// @return `Authorization: Bearer <token>`, or empty without a token or for a URL
-///         outside @p api_base.
+/// @return `Authorization: Bearer <token>`, or empty without a usable token, for a
+///         URL outside @p api_base, or when sending it would not be safe.
 /// @throws None.
-[[nodiscard]] std::string
-github_authorization(const std::string &url,
-                     const std::string &api_base = "https://api.github.com");
+[[nodiscard]] std::string github_authorization(const std::string &url,
+                                               const std::string &api_base = kDefaultGithubApiBase);
 
 /// @brief Downloads an http(s) or ftp URL into a file with libcurl.
 ///

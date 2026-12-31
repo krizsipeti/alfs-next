@@ -505,6 +505,17 @@ void test_github_token()
                                                "https://github.example.com/api/v3/") ==
                 "Authorization: Bearer tok1",
             "a trailing slash in the base is ignored");
+    require(alfs::runner::github_authorization("http://github.example.com/api/v3/repos/x/releases",
+                                               "http://github.example.com/api/v3")
+                .empty(),
+            "a token is never sent in cleartext to a remote http API base");
+    require(alfs::runner::github_authorization("http://127.0.0.1:9999/api/repos/x/releases",
+                                               "http://127.0.0.1:9999/api") ==
+                "Authorization: Bearer tok1",
+            "a loopback http API base (the tests) still gets the token");
+    setenv("GITHUB_TOKEN", "bad token", 1); // NOLINT(concurrency-mt-unsafe)
+    require(alfs::runner::github_authorization(api).empty(),
+            "a token with a space is none, it would break the header");
     setenv("GITHUB_TOKEN", "", 1); // NOLINT(concurrency-mt-unsafe)
     require(alfs::runner::github_authorization(api).empty(), "an empty token is none");
     unsetenv("GITHUB_TOKEN");      // NOLINT(concurrency-mt-unsafe)

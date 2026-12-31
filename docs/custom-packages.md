@@ -53,8 +53,11 @@ are the `[[package.artifacts]]` entries, and `version` is shown as written.
 Those entries are checked when the file is read: the `filename` must be a
 single file name for the sources directory, the `url` (which may be left out
 for a file placed there by hand) must be an `http://`, `https://`, or `ftp://`
-address, and a `checksum` needs `hash_algo = "sha256"` or `"md5"` with a
-checksum of the matching length.
+address naming a host (the scheme may be written in any case, as the downloader
+accepts it), and a `checksum` needs `hash_algo = "sha256"` or `"md5"` with a
+checksum of the matching length and hexadecimal characters. Two entries may
+name the same file as mirrors of it; they belong to that one file in the
+sources directory.
 
 A recipe has either `commands` or `build` (below). The `id` is made of
 letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit, and
@@ -362,7 +365,9 @@ The token is built only for the API base the release list is read from
 (`https://api.github.com`). libcurl drops an `Authorization` header when a
 redirect leads to another host (since 7.58.0), so following a release asset
 to a CDN or another host never carries the token. A run that points the API
-at a mirror sends the token to that mirror and to no other host.
+at a mirror sends the token to that mirror and to no other host. Over plain
+`http://` the token goes only to a loopback mirror, never in cleartext to a
+remote host.
 
 ## Not yet supported
 

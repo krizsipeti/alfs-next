@@ -15,6 +15,15 @@ namespace alfs::core
 /// @throws None.
 [[nodiscard]] bool is_ascii_alnum(char ch);
 
+/// @brief Tells whether a character is an ASCII letter.
+///
+/// @details The check is independent of the C locale, unlike `std::isalpha()`.
+///
+/// @param ch Character.
+/// @return True for `a`-`z` and `A`-`Z`.
+/// @throws None.
+[[nodiscard]] bool is_ascii_alpha(char ch);
+
 /// @brief Tells whether a character is an ASCII decimal digit.
 ///
 /// @details The check is independent of the C locale, unlike `std::isdigit()`.

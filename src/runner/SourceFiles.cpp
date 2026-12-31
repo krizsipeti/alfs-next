@@ -1,6 +1,8 @@
 #include "alfs/runner/SourceFiles.hpp"
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/SafeFile.hpp"
+#include "alfs/core/UpstreamVersion.hpp"
 #include "alfs/runner/ArchiveIO.hpp"
 
 #include <openssl/evp.h>
@@ -8,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <cerrno>
 #include <iomanip>
 #include <memory>
@@ -30,10 +31,7 @@ constexpr std::size_t kHashBufferSize = 32768;
 /// @brief Lowercase copy of a string.
 std::string lowercase(std::string_view value)
 {
-    std::string result(value);
-    std::ranges::transform(result, result.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return result;
+    return core::ascii_lower(value);
 }
 
 /// @brief Picks the OpenSSL digest of an algorithm name.
@@ -108,10 +106,9 @@ std::string file_digest(const std::filesystem::path &path, std::string_view algo
 
 bool is_safe_source_filename(std::string_view filename)
 {
-    return !filename.empty() && filename != "." && filename.find("..") == std::string_view::npos &&
-           filename.find('/') == std::string_view::npos &&
-           filename.find('\\') == std::string_view::npos &&
-           filename.find('\0') == std::string_view::npos && !is_bare_archive_suffix(filename);
+    // The one predicate core::is_safe_source_filename() defines; delegating keeps
+    // the recipe check (at read time) and this build-time check in agreement.
+    return core::is_safe_source_filename(filename);
 }
 
 std::string source_file_problem(const ArtifactGroup &group, const std::filesystem::path &path)

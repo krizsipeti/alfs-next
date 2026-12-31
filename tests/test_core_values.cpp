@@ -1,6 +1,8 @@
 /// @file test_core_values.cpp
-/// @brief Path containment (`Paths`) and tolerant JSON reads (`JsonValues`).
+/// @brief Path containment (`Paths`), tolerant JSON reads (`JsonValues`), and the
+///        locale-independent ASCII character helpers (`AsciiText`).
 
+#include "alfs/core/AsciiText.hpp"
 #include "alfs/core/JsonValues.hpp"
 #include "alfs/core/Paths.hpp"
 
@@ -123,6 +125,49 @@ void test_exact_bytes()
             "a non-digit falls back to the text");
     require(json_bytes(object, "missing", "fallback") == "fallback", "a missing member");
 }
+/// @brief Checks the ASCII character helpers at their ranges and outside them.
+///
+/// @details Bytes above ASCII must never classify as letters or digits and must
+/// pass through lowering unchanged, whatever the C locale: the signedness and
+/// range edges are what a `std::isalnum()`-based check gets wrong under some
+/// locales, and the predicates are passed directly to range algorithms.
+/// @throws std::runtime_error If a result is wrong.
+void test_ascii_text()
+{
+    using alfs::core::ascii_lower;
+    using alfs::core::ascii_lower_char;
+    using alfs::core::is_ascii_alnum;
+    using alfs::core::is_ascii_alpha;
+    using alfs::core::is_ascii_digit;
+    using alfs::core::is_ascii_hex_digit;
+    require(is_ascii_alnum('0') && is_ascii_alnum('9') && is_ascii_alnum('a') &&
+                is_ascii_alnum('z') && is_ascii_alnum('A') && is_ascii_alnum('Z'),
+            "the ends of every ASCII range are alnum");
+    require(!is_ascii_alnum('/') && !is_ascii_alnum(':') && !is_ascii_alnum('@') &&
+                !is_ascii_alnum('[') && !is_ascii_alnum('`') && !is_ascii_alnum('{') &&
+                !is_ascii_alnum(' ') && !is_ascii_alnum('\0'),
+            "the characters just outside the ranges are not alnum");
+    require(is_ascii_alpha('a') && is_ascii_alpha('Z') && !is_ascii_alpha('5') &&
+                !is_ascii_alpha('_'),
+            "alpha is letters only");
+    require(is_ascii_digit('0') && is_ascii_digit('9') && !is_ascii_digit('a') &&
+                !is_ascii_digit('/'),
+            "digit is 0-9 only");
+    require(is_ascii_hex_digit('a') && is_ascii_hex_digit('F') && is_ascii_hex_digit('9') &&
+                !is_ascii_hex_digit('g') && !is_ascii_hex_digit('G'),
+            "hex digits are 0-9, a-f, and A-F");
+    const std::string high_bytes = std::string("\xc3\xa9\xff\x80", 4);
+    require(!is_ascii_alnum(high_bytes[0]) && !is_ascii_alpha(high_bytes[1]) &&
+                !is_ascii_digit(high_bytes[2]) && !is_ascii_hex_digit(high_bytes[3]),
+            "bytes above ASCII are never alnum, alpha, digit, or hex");
+    require(ascii_lower_char('A') == 'a' && ascii_lower_char('Z') == 'z' &&
+                ascii_lower_char('a') == 'a' && ascii_lower_char('9') == '9' &&
+                ascii_lower_char(high_bytes[0]) == high_bytes[0],
+            "only A-Z is lowered, everything else is unchanged");
+    require(ascii_lower("AbC-XYz09\xc3\xa9") == std::string("abc-xyz09\xc3\xa9"),
+            "ascii_lower lowers the ASCII letters of a text");
+    require(ascii_lower("").empty(), "ascii_lower of empty text is empty");
+}
 } // namespace
 
 /// @brief Runs the core value tests.
@@ -137,5 +182,6 @@ int main(int argc, char **argv)
     cases.run("is_same_or_below", test_is_same_or_below);
     cases.run("json_values", test_json_values);
     cases.run("exact_bytes", test_exact_bytes);
+    cases.run("ascii_text", test_ascii_text);
     return cases.finish();
 }

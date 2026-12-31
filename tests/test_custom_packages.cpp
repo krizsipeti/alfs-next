@@ -273,6 +273,8 @@ void test_duplicate_ids()
                      "[[package]]\nid = \"tool\"\ncommands = [\"make install\"]\n");
     require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); },
                   "appears twice", "the same ID twice without sources");
+    require_error([&] { static_cast<void>(alfs::core::read_custom_recipes(file)); },
+                  "(lines 1 and 5)", "the duplicate ID error names both entries' lines");
     write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
                      "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n"
                      "source = { type = \"github\", repo = \"example/hello\" }\n");
@@ -316,7 +318,27 @@ void test_artifact_errors()
           "must be 32 hexadecimal characters", "a checksum of the other algorithm");
     check("filename = \"f.patch\"\nhash_algo = \"sha256\"",
           "names a 'hash_algo' without a checksum", "an algorithm without a checksum");
-    // A valid artifact with either algorithm, and one without a checksum, read as before.
+    check("filename = \".tbz2\"", "cannot name a file in the sources directory", "a bare .tbz2");
+    check("filename = \".tar.lzma\"", "cannot name a file in the sources directory",
+          "a bare .tar.lzma");
+    check("filename = \".\"", "cannot name a file in the sources directory", "a dot filename");
+    check("filename = \"f.patch\"\nurl = \"http://\"",
+          "is not an http://, https://, or ftp:// address", "a URL with no host");
+    check("filename = \"f.patch\"\nurl = \"http:///f.patch\"",
+          "is not an http://, https://, or ftp:// address", "a URL with an empty host");
+    check("filename = \"f.patch\"\nurl = \"https://exa mple.test/f.patch\"",
+          "is not an http://, https://, or ftp:// address", "a URL with a space in the host");
+    check("filename = \"f.patch\"\nchecksum = \"" + sha256 + "\"",
+          "names a 'checksum' without a 'hash_algo'", "a checksum without an algorithm");
+    check("filename = \"f.patch\"\nhash_algo = \"sha256\"\nchecksum = \"" + std::string(64, 'g') +
+              "\"",
+          "must be 64 hexadecimal characters", "a sha256 of the right length but not hex");
+    check("filename = \"f.patch\"\nhash_algo = \"md5\"\nchecksum = \"" + std::string(31, 'b') +
+              "z\"",
+          "must be 32 hexadecimal characters", "an md5 whose last character is not hex");
+    // Valid artifacts read as before: either algorithm (in any case, with an uppercase
+    // digest), a checksum-less hand-placed file, a URL whose scheme is uppercase (the
+    // downloader accepts it), and a repeated file name (a second mirror of one file).
     write_text(file, "[[package]]\nid = \"tool\"\ncommands = [\"make\"]\n\n"
                      "[[package.artifacts]]\nurl = \"https://example.test/f.tar.xz\"\n"
                      "filename = \"f.tar.xz\"\nhash_algo = \"sha256\"\nchecksum = \"" +
@@ -324,13 +346,25 @@ void test_artifact_errors()
                          "\"\n\n[[package.artifacts]]\nfilename = \"fix.patch\"\n"
                          "url = \"ftp://example.test/fix.patch\"\nhash_algo = \"md5\"\n"
                          "checksum = \"" +
+                         md5 +
+                         "\"\n\n[[package.artifacts]]\nfilename = \"upper.tar.xz\"\n"
+                         "url = \"HTTPS://EXAMPLE.TEST/upper.tar.xz\"\n"
+                         "hash_algo = \"SHA256\"\nchecksum = \"" +
+                         std::string(64, 'A') +
+                         "\"\n\n[[package.artifacts]]\nfilename = \"fix.patch\"\n"
+                         "url = \"https://example.test/fix.patch\"\nhash_algo = \"md5\"\n"
+                         "checksum = \"" +
                          md5 + "\"\n\n[[package.artifacts]]\nfilename = \"hand.patch\"\n");
     const std::vector<alfs::core::CustomRecipe> recipes = alfs::core::read_custom_recipes(file);
-    require(recipes.size() == 1 && recipes.front().artifacts.size() == 3 &&
-                recipes.front().artifacts.at(2).filename == "hand.patch" &&
-                recipes.front().artifacts.at(2).checksum.empty() &&
-                recipes.front().artifacts.at(2).hash_algo.empty(),
-            "valid artifacts read as before");
+    require(recipes.size() == 1 && recipes.front().artifacts.size() == 5 &&
+                recipes.front().artifacts.at(2).filename == "upper.tar.xz" &&
+                recipes.front().artifacts.at(2).url.starts_with("HTTPS://") &&
+                recipes.front().artifacts.at(4).filename == "hand.patch" &&
+                recipes.front().artifacts.at(4).checksum.empty() &&
+                recipes.front().artifacts.at(4).hash_algo.empty() &&
+                recipes.front().artifacts.at(1).filename ==
+                    recipes.front().artifacts.at(3).filename,
+            "valid artifacts read as before, a repeated file name included");
 }
 
 /// @brief Checks that a lock is written and read back unchanged.

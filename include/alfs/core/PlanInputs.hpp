@@ -22,7 +22,8 @@ namespace alfs::core
 ///
 /// @param config Configuration `plan` reads.
 /// @return Lowercase hexadecimal SHA-256 digest.
-/// @throws std::runtime_error If the configuration cannot be serialized.
+/// @throws std::runtime_error If the configuration cannot be serialized, or the
+///         custom file or its lock exists but cannot be read.
 [[nodiscard]] std::string plan_config_hash(const DistroConfig &config);
 
 /// @brief Hashes the custom packages file and its lock alone.
@@ -33,8 +34,10 @@ namespace alfs::core
 ///
 /// @param config Configuration whose `[books].custom_file` is hashed.
 /// @return Lowercase hexadecimal SHA-256 digest; the digest of empty text without
-///         a custom file.
-/// @throws std::runtime_error If OpenSSL cannot calculate the digest.
+///         a custom file. A missing custom file contributes only its header line,
+///         exactly as in `plan_config_hash()` before the separate hashes existed.
+/// @throws std::runtime_error If the custom file or its lock exists but cannot be
+///         read, or OpenSSL cannot calculate the digest.
 [[nodiscard]] std::string plan_custom_hash(const DistroConfig &config);
 
 /// @brief Hashes the plan configuration without the custom packages.

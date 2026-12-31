@@ -62,13 +62,15 @@ void extract_archive(const std::filesystem::path &archive,
 /// @brief Tells whether a source file name is an archive suffix and nothing else,
 ///        such as `.zip`, `.ZIP`, or `.tar.gz`.
 ///
-/// @details Such a name is an archive name whose archive_stem() is empty, so the
-/// directory an archive without a single top directory is extracted into would
-/// be the sources directory itself. is_safe_source_filename() refuses the name.
+/// @details The suffixes are the canonical list of core::is_bare_archive_suffix()
+/// (the is_archive_filename() suffixes plus `.tbz2` and `.tar.lzma`), so every
+/// layer refuses the same bare names. For the is_archive_filename() suffixes the
+/// archive_stem() is empty, so the directory an archive without a single top
+/// directory is extracted into would be the sources directory itself.
+/// core::is_safe_source_filename() refuses the name.
 ///
 /// @param filename Artifact file name.
-/// @return True when the whole name is one of the is_archive_filename() suffixes, in
-///         any case.
+/// @return True when the whole name is one of those suffixes, in any case.
 /// @throws None.
 [[nodiscard]] bool is_bare_archive_suffix(std::string_view filename);
 

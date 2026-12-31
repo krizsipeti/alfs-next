@@ -10,13 +10,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -71,6 +72,33 @@ bool is_hex_digest(std::string_view text, std::size_t length)
     return text.size() == length && std::ranges::all_of(text, is_ascii_hex_digit);
 }
 
+/// @brief Tells whether a text is a downloadable artifact URL.
+///
+/// @details The scheme is compared without regard to case, as `HttpDownload` compares
+/// it, so `HTTPS://…` is accepted here exactly when the download accepts it; the
+/// address must still name a host, which a bare `http://` or `http:///path` does not.
+///
+/// @param url URL as written in the recipe.
+/// @return True for an `http://`, `https://`, or `ftp://` address with a host.
+/// @throws std::bad_alloc If the lowered scheme cannot be stored.
+bool is_downloadable_artifact_url(std::string_view url)
+{
+    const std::string lowered = ascii_lower(url.substr(0, std::min<std::size_t>(url.size(), 8)));
+    std::size_t host_begin = 0;
+    if (lowered.starts_with("https://"))
+        host_begin = 8;
+    else if (lowered.starts_with("http://"))
+        host_begin = 7;
+    else if (lowered.starts_with("ftp://"))
+        host_begin = 6;
+    else
+        return false;
+    const std::string_view rest = url.substr(std::min(host_begin, url.size()));
+    const std::size_t host_end = rest.find_first_of("/?#");
+    const std::string_view host = rest.substr(0, host_end);
+    return !host.empty() && std::ranges::none_of(host, [](char ch) { return ch <= ' '; });
+}
+
 /// @brief Reads the `artifacts` tables of a recipe; other elements are skipped.
 /// @param tbl The package's `[[package]]` table.
 /// @param label Recipe label for messages.
@@ -95,18 +123,15 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::st
             art.checksum = (*art_tbl)["checksum"].value_or(std::string{});
             art.is_patch = (*art_tbl)["is_patch"].value_or(false);
             // The executor refuses all of this at build time; say so when the file is read.
-            if (art.filename.empty() || art.filename == "." ||
-                art.filename.find('/') != std::string::npos ||
-                art.filename.find('\\') != std::string::npos ||
-                art.filename.find('\0') != std::string::npos ||
-                art.filename.find("..") != std::string::npos ||
-                is_bare_archive_suffix(art.filename))
+            // is_safe_source_filename() is the executor's own predicate (through its
+            // runner alias), so the two checks cannot disagree about a name.
+            if (!is_safe_source_filename(art.filename))
                 throw std::runtime_error(label + ": the artifact filename '" + art.filename +
                                          "' cannot name a file in the sources directory");
-            if (!art.url.empty() && !art.url.starts_with("https://") &&
-                !art.url.starts_with("http://") && !art.url.starts_with("ftp://"))
+            if (!art.url.empty() && !is_downloadable_artifact_url(art.url))
                 throw std::runtime_error(label + ": the artifact URL '" + art.url +
-                                         "' is not an http://, https://, or ftp:// address");
+                                         "' is not an http://, https://, or ftp:// address "
+                                         "naming a host");
             if (art.checksum.empty())
             {
                 if (!art.hash_algo.empty())
@@ -115,6 +140,9 @@ std::vector<SourceArtifact> read_artifacts(const toml::table &tbl, const std::st
             }
             else
             {
+                if (art.hash_algo.empty())
+                    throw std::runtime_error(label + ": the artifact names a 'checksum' "
+                                                     "without a 'hash_algo'");
                 const std::string algo = ascii_lower(art.hash_algo);
                 const std::size_t digits = algo == "sha256" ? 64 : algo == "md5" ? 32 : 0;
                 if (digits == 0)
@@ -375,17 +403,23 @@ CustomRecipe read_recipe(const toml::node &item, const std::filesystem::path &pa
 std::vector<CustomRecipe> recipes_from(const toml::table &root, const std::filesystem::path &path)
 {
     std::vector<CustomRecipe> recipes;
-    std::unordered_set<std::string> seen_ids;
+    std::unordered_map<std::string, std::uint32_t> seen_ids;
     const toml::array *packages = root["package"].as_array();
     if (!packages)
         return recipes;
     for (const toml::node &item : *packages)
     {
         CustomRecipe recipe = read_recipe(item, path);
-        if (seen_ids.contains(recipe.id))
-            throw std::runtime_error("Custom package '" + recipe.id + "' appears twice in " +
-                                     path.string());
-        seen_ids.insert(recipe.id);
+        const std::uint32_t line = item.source().begin.line;
+        if (const auto seen = seen_ids.find(recipe.id); seen != seen_ids.end())
+        {
+            std::string message =
+                "Custom package '" + recipe.id + "' appears twice in " + path.string();
+            if (seen->second != 0 && line != 0)
+                message = std::format("{} (lines {} and {})", message, seen->second, line);
+            throw std::runtime_error(message);
+        }
+        seen_ids.emplace(recipe.id, line);
         recipes.push_back(std::move(recipe));
     }
     return recipes;

@@ -68,7 +68,10 @@ std::string read_file_or_throw(const std::filesystem::path &path, const std::str
     std::ifstream input(path, std::ios::binary);
     if (!input)
         throw std::runtime_error(what + " cannot be read: " + path.string());
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    std::string content{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (input.bad())
+        throw std::runtime_error(what + " cannot be read: " + path.string());
+    return content;
 }
 
 /// @brief Lists the book revision changes between a plan and the checkouts.
@@ -212,21 +215,35 @@ std::vector<std::filesystem::path> rules_candidates(const std::string &path)
 /// @param config Configuration whose `[books].custom_file` is hashed.
 /// @return The text hashed for the custom packages; empty without a custom file.
 /// @throws std::runtime_error If the custom file or its lock exists but cannot be read.
+///
+/// @details A missing custom file contributes only its header line, exactly as the
+/// hashing did before the file and its lock were hashed separately, so a plan made
+/// when the file was already missing keeps its hash; `plan` itself fails on a missing
+/// file when it reads the recipes. A path that exists but is not a regular file (a
+/// directory, say) is an error rather than silently hashing as empty.
 std::string custom_input_text(const DistroConfig &config)
 {
     if (config.custom_file.empty())
         return {};
-    // A missing file hashes as before; `plan` fails on it when it reads the recipes.
+    std::string text = "\n# custom_file\n";
     std::error_code error;
-    if (!std::filesystem::is_regular_file(config.custom_file, error))
-        return {};
-    std::string text =
-        "\n# custom_file\n" + read_file_or_throw(config.custom_file, "the custom packages file");
+    if (std::filesystem::exists(config.custom_file, error))
+    {
+        if (!std::filesystem::is_regular_file(config.custom_file, error))
+            throw std::runtime_error("the custom packages file cannot be read: " +
+                                     config.custom_file);
+        text += read_file_or_throw(config.custom_file, "the custom packages file");
+    }
     // A new release from `custom-update` changes the plan without a change of the recipes.
     // Without a lock the text stays as before, so existing plans keep their hash.
     const std::filesystem::path lock = custom_lock_path(config.custom_file);
-    if (std::filesystem::is_regular_file(lock, error))
+    error.clear();
+    if (std::filesystem::exists(lock, error))
+    {
+        if (!std::filesystem::is_regular_file(lock, error))
+            throw std::runtime_error("the custom packages lock cannot be read: " + lock.string());
         text += "\n# custom_lock\n" + read_file_or_throw(lock, "the custom packages lock");
+    }
     return text;
 }
 } // namespace
@@ -339,30 +356,42 @@ PlanFreshness check_plan_freshness(const std::filesystem::path &plan_dir,
         freshness.estimated_sbu = plan.total_estimated_sbu();
         freshness.estimated_disk_mb = plan.total_estimated_disk_mb();
         freshness.warnings = plan.warnings;
-        if (plan.config_hash.empty())
+        if (plan.config_hash.empty() && plan.distro_hash.empty())
         {
             freshness.state = PlanState::Untracked;
             return freshness;
         }
-        // A plan that recorded the distro and custom hashes separately names each
-        // change. An older plan hashed the custom packages into config_hash: a change
-        // of both parts is one combined reason there, as the plan cannot tell them
-        // apart, and plans that recorded the custom hash alone keep that wording.
-        if (!plan.distro_hash.empty())
+        // Each current hash is computed once, so every reason below describes the
+        // same snapshot of the inputs. A plan that recorded the distro and custom
+        // hashes separately names each change. Anything else (an older plan that
+        // hashed the custom packages into config_hash, or a manifest missing one
+        // of the separate hashes) falls back to config_hash, which every plan
+        // writer records: a custom-only change is then stale with the combined
+        // wording instead of passing as fresh.
+        const bool has_separate = !plan.distro_hash.empty() && !plan.custom_hash.empty();
+        const bool custom_differs =
+            !plan.custom_hash.empty() && plan.custom_hash != plan_custom_hash(config);
+        if (has_separate)
         {
             if (plan.distro_hash != plan_distro_hash(config))
                 freshness.reasons.emplace_back("distro.toml changed");
+            if (custom_differs)
+                freshness.reasons.emplace_back("the custom packages changed");
         }
-        else if (plan.config_hash != plan_config_hash(config))
+        else if (!plan.config_hash.empty())
         {
-            if (!plan.custom_hash.empty() && plan.custom_hash != plan_custom_hash(config))
-                freshness.reasons.emplace_back("distro.toml or the custom packages changed");
-            else
-                freshness.reasons.emplace_back("distro.toml changed");
+            if (plan.config_hash != plan_config_hash(config))
+            {
+                if (custom_differs)
+                    freshness.reasons.emplace_back("distro.toml or the custom packages changed");
+                else
+                    freshness.reasons.emplace_back("distro.toml changed");
+            }
         }
-        if (!plan.distro_hash.empty() && !plan.custom_hash.empty() &&
-            plan.custom_hash != plan_custom_hash(config))
-            freshness.reasons.emplace_back("the custom packages changed");
+        else if (plan.distro_hash != plan_distro_hash(config))
+        {
+            freshness.reasons.emplace_back("distro.toml changed");
+        }
         const std::vector<std::filesystem::path> rule_files(plan.rule_files.begin(),
                                                             plan.rule_files.end());
         if (plan.rules_hash != plan_rules_hash(rule_files))
